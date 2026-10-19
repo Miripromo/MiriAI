@@ -1,7 +1,5 @@
 # MIRI AI — Kalshi public read-only integration
 
-See [UPGRADE.md](UPGRADE.md) for the Miami dashboard refresh, momentum-v2 strength fix, settlement audit, browser-local manual trade ledger, tests, and reviewed GitHub/Render release procedure. No actual user trades are inferred or preloaded.
-
 ## What is included
 - Coinbase Exchange BTC/ETH public spot samples (chart and simple momentum model).
 - Kalshi public market discovery for `KXBTC15M` and `KXETH15M` (ticker returned by API, never guessed).
