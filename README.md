@@ -1,5 +1,7 @@
 # MIRI AI — Kalshi public read-only integration
 
+The original momentum-v1 analysis is preserved. See [ICHIMOKU.md](ICHIMOKU.md) for the additional closed-candle Ichimoku context, prospective observation, tests, and reviewed deployment instructions.
+
 ## What is included
 - Coinbase Exchange BTC/ETH public spot samples (chart and simple momentum model).
 - Kalshi public market discovery for `KXBTC15M` and `KXETH15M` (ticker returned by API, never guessed).
