@@ -1,10 +1,7 @@
+
 services:
   - type: web
-    name: miri-ai-kalshi
+    name: miri-ai
     runtime: docker
-    plan: starter
+    plan: free
     healthCheckPath: /health
-    disk:
-      name: miri-data
-      mountPath: /data
-      sizeGB: 1
