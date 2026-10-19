@@ -16,6 +16,7 @@ KALSHI=os.getenv('KALSHI_API_BASE','https://api.elections.kalshi.com/trade-api/v
 STATE={}; LOCK=threading.Lock(); log=logging.getLogger('miri')
 POLL=max(5,int(os.getenv('POLL_SECONDS','10')))
 STARTED=int(time.time())
+MODEL='momentum-v2'
 FRESH=max(45,POLL*3)
 
 @contextmanager
@@ -35,6 +36,9 @@ def init():
    score REAL NOT NULL, model_version TEXT NOT NULL, reference_price REAL,
    status TEXT NOT NULL DEFAULT 'pending', result TEXT, verified_at INTEGER)''')
   c.execute('CREATE INDEX IF NOT EXISTS predictions_symbol_created ON predictions(symbol,created DESC)')
+  c.execute('''CREATE TABLE IF NOT EXISTS settlement_audit(
+   ticker TEXT PRIMARY KEY, checked_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0,
+   source_status TEXT, source_result TEXT, error TEXT, evidence TEXT)''')
 
 def get_json(url,params=None):
  if params:url+='?'+urllib.parse.urlencode(params)
@@ -56,7 +60,10 @@ def indicators(values):
  vol=(sum(x*x for x in diffs)/len(diffs))**.5
  trend=100*(last/(sum(values[-12:])/12)-1)
  signal=.65*mom+.35*trend
- strength=round(min(100,abs(signal)/max(.03,3*vol)*100),1)
+ # Momentum spans five returns; scale noise to that horizon. Smooth saturation
+ # avoids v1's hard clipping of routine persistent trends to exactly 100.
+ normalized=abs(signal)/max(.03,math.sqrt(5)*vol)
+ strength=round(min(99.9,100*(1-math.exp(-normalized/2))),1)
  direction='WAIT' if strength<12 else 'UP' if signal>0 else 'DOWN'
  return {'direction':direction,'score':strength,'reason':'Momentum and moving average (not calibrated probability)','samples':len(values),'momentum_pct':round(mom,4),'volatility_pct':round(vol,4)}
 
@@ -100,22 +107,33 @@ def discover(symbol,now):
   'updated_at':int(time.time()),'source':'Kalshi public API','rules_note':'Use official market rules and CF Benchmarks settlement, not Coinbase spot.'}
 
 def settle(c,now):
- pending=c.execute("SELECT * FROM predictions WHERE status='pending' AND close_ts<=? ORDER BY close_ts LIMIT 25",(now,)).fetchall()
+ pending=c.execute("""SELECT p.* FROM predictions p LEFT JOIN settlement_audit a USING(ticker)
+  WHERE p.status='pending' AND p.close_ts<=?
+  ORDER BY COALESCE(a.checked_at,0),p.close_ts LIMIT 25""",(now,)).fetchall()
  for p in pending:
+  market={};error=None
   try:
    market=get_json(KALSHI+'/markets/'+urllib.parse.quote(p['ticker'],safe='')).get('market',{})
    result=str(market.get('result') or '').lower()
    # Closed but not finalized is NOT a settled result.
-   if market.get('status') not in ('finalized','settled') or market.get('is_provisional') or result not in ('yes','no'):continue
-   outcome='UP' if result=='yes' else 'DOWN'
-   c.execute("UPDATE predictions SET status='verified',result=?,verified_at=? WHERE ticker=? AND status='pending'",(outcome,now,p['ticker']))
-  except Exception as e:log.warning('Settlement lookup %s: %s',p['ticker'],e)
+   if market.get('ticker')!=p['ticker']:raise ValueError('Settlement ticker mismatch')
+   if market.get('status') in ('finalized','settled') and not market.get('is_provisional') and result in ('yes','no'):
+    outcome='UP' if result=='yes' else 'DOWN'
+    c.execute("UPDATE predictions SET status='verified',result=?,verified_at=? WHERE ticker=? AND status='pending'",(outcome,now,p['ticker']))
+  except Exception as e:
+   error=str(e);log.warning('Settlement lookup %s: %s',p['ticker'],e)
+  evidence={k:market.get(k) for k in ('ticker','status','result','is_provisional','settlement_ts','settlement_value_dollars','rules_primary','strike_type')}
+  c.execute('''INSERT INTO settlement_audit VALUES(?,?,1,?,?,?,?)
+   ON CONFLICT(ticker) DO UPDATE SET checked_at=excluded.checked_at, attempts=attempts+1,
+   source_status=excluded.source_status,source_result=excluded.source_result,error=excluded.error,evidence=excluded.evidence''',
+   (p['ticker'],now,market.get('status'),market.get('result'),error,json.dumps(evidence)))
 
 def collect_symbol(symbol):
  now=int(time.time())
  with LOCK:previous=dict(STATE.get(symbol,{}))
  state={'updated':now,'market':previous.get('market'),'market_error':None,'error':None,
-        'price':previous.get('price'),'price_updated':previous.get('price_updated')}
+        'price':previous.get('price'),'price_updated':previous.get('price_updated'),
+        'price_attempted':now,'market_attempted':now,'market_success':previous.get('market_success')}
  try:
   price=coinbase(symbol);sampled=int(time.time())
   state.update(price=price,price_updated=sampled)
@@ -131,17 +149,19 @@ def collect_symbol(symbol):
    state['signal']=indicators([r['price'] for r in recent])
  except Exception as e:
   state['error']=str(e);state['signal']=indicators([]);log.warning('Coinbase %s: %s',symbol,e)
- try:state['market']=discover(symbol,int(time.time()))
+ try:
+  state['market_attempted']=int(time.time())
+  state['market']=discover(symbol,int(time.time()));state['market_success']=int(time.time())
  except Exception as e:state['market_error']=str(e);log.warning('Kalshi %s: %s',symbol,e)
  now=int(time.time());market=state.get('market');signal=state.get('signal',{})
- if market and not state['error'] and not state['market_error'] and signal.get('direction') in ('UP','DOWN'):
+ if market and market.get('strike_type') in ('greater','greater_or_equal') and not state['error'] and not state['market_error'] and signal.get('direction') in ('UP','DOWN'):
   close=market['close_ts'];deadline=close-30
   if close-900<=now<deadline and now-state['price_updated']<=FRESH and now-market['updated_at']<=FRESH:
    with db() as c:
     c.execute('''INSERT OR IGNORE INTO predictions
      (ticker,symbol,created,lock_deadline,close_ts,direction,score,model_version,reference_price)
      VALUES(?,?,?,?,?,?,?,?,?)''',
-     (market['ticker'],symbol,now,deadline,close,signal['direction'],signal['score'],'momentum-v1',state['price']))
+     (market['ticker'],symbol,now,deadline,close,signal['direction'],signal['score'],MODEL,state['price']))
  with LOCK:STATE[symbol]=state
 
 
@@ -153,13 +173,15 @@ def cycle():
 
 
 def snapshot():
- now=int(time.time());payload={'now':now,'started':STARTED,'poll_seconds':POLL,'fresh_seconds':FRESH,'symbols':{}}
+ now=int(time.time());payload={'now':now,'started':STARTED,'model_version':MODEL,'poll_seconds':POLL,'fresh_seconds':FRESH,'symbols':{}}
  with LOCK:states={k:dict(v) for k,v in STATE.items()}
  with db() as c:
   for sym in PRODUCTS:
    state=states.get(sym,{'error':'Waiting for first update'})
    history=c.execute('SELECT ts,price FROM samples WHERE symbol=? AND ts>=? ORDER BY ts',(sym,now-3600)).fetchall()
-   calls=c.execute('SELECT * FROM predictions WHERE symbol=? ORDER BY created DESC LIMIT 200',(sym,)).fetchall()
+   calls=c.execute('''SELECT p.*,a.checked_at,a.attempts,a.source_status,a.source_result,a.error AS settlement_error,a.evidence
+    FROM predictions p LEFT JOIN settlement_audit a USING(ticker)
+    WHERE symbol=? ORDER BY created DESC LIMIT 200''',(sym,)).fetchall()
    stats=c.execute('''SELECT model_version,COUNT(*) AS total,
     SUM(CASE WHEN status='verified' THEN 1 ELSE 0 END) AS verified,
     SUM(CASE WHEN status='verified' AND direction=result THEN 1 ELSE 0 END) AS wins
@@ -188,6 +210,7 @@ class Handler(SimpleHTTPRequestHandler):
    return self.send_json(snapshot())
   if path in ('/','/index.html'):
    self.path='/index.html';return super().do_GET()
+  if path=='/ledger.js':return super().do_GET()
   self.send_error(404,'Not found')
 
 if __name__=='__main__':
