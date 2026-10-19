@@ -1,5 +1,7 @@
 """MIRI AI read-only Kalshi market monitor. Python standard library only."""
-import json, os, sqlite3, threading, time, urllib.request, urllib.parse, logging
+import json, os, sqlite3, threading, time, urllib.request, urllib.parse, logging, math
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
@@ -12,10 +14,16 @@ PRODUCTS={'BTC':'BTC-USD','ETH':'ETH-USD'}
 SERIES={'BTC':'KXBTC15M','ETH':'KXETH15M'}
 KALSHI=os.getenv('KALSHI_API_BASE','https://api.elections.kalshi.com/trade-api/v2').rstrip('/')
 STATE={}; LOCK=threading.Lock(); log=logging.getLogger('miri')
-POLL=int(os.getenv('POLL_SECONDS','10'))
+POLL=max(5,int(os.getenv('POLL_SECONDS','10')))
+STARTED=int(time.time())
+FRESH=max(45,POLL*3)
 
+@contextmanager
 def db():
- c=sqlite3.connect(DB,timeout=20);c.row_factory=sqlite3.Row;c.execute('PRAGMA busy_timeout=20000');return c
+ c=sqlite3.connect(DB,timeout=20);c.row_factory=sqlite3.Row;c.execute('PRAGMA busy_timeout=20000')
+ try:
+  with c:yield c
+ finally:c.close()
 
 def init():
  with db() as c:
@@ -35,7 +43,11 @@ def get_json(url,params=None):
 
 def coinbase(symbol):
  x=get_json('https://api.exchange.coinbase.com/products/'+PRODUCTS[symbol]+'/ticker')
- return float(x['price'])
+ price=float(x['price'])
+ if not math.isfinite(price) or price<=0:raise ValueError('Invalid Coinbase price')
+ traded=ts(x.get('time'))
+ if not traded or abs(time.time()-traded)>FRESH:raise ValueError('Coinbase trade timestamp is stale')
+ return price
 
 def indicators(values):
  if len(values)<12:return {'direction':'WAIT','score':0,'reason':'Collecting history','samples':len(values),'momentum_pct':None,'volatility_pct':None}
@@ -60,7 +72,8 @@ def cents(m,side):
   v=m.get(key)
   if v is None or v=='':continue
   try:
-   n=Decimal(str(v));return round(float(n*100 if key.endswith('_dollars') else n),2)
+   n=Decimal(str(v));n=float(n*100 if key.endswith('_dollars') else n)
+   if math.isfinite(n) and 0<=n<=100:return round(n,2)
   except (InvalidOperation,ValueError):continue
  return None
 
@@ -71,7 +84,7 @@ def discover(symbol,now):
  for m in result.get('markets',[]):
   close=ts(m.get('close_time')) or ts(m.get('expiration_time'))
   opened=ts(m.get('open_time'))
-  if not close or not (now<close<=now+3600):continue
+  if not close or not (now<close<=now+900):continue
   # Prelisted future markets must not be mistaken for currently active markets.
   if opened and opened>now:continue
   candidates.append((close,m))
@@ -82,7 +95,9 @@ def discover(symbol,now):
   'yes_ask_cents':cents(m,'yes'),'no_ask_cents':cents(m,'no'),
   'yes_bid_cents':float(m['yes_bid_dollars'])*100 if m.get('yes_bid_dollars') else m.get('yes_bid'),
   'no_bid_cents':float(m['no_bid_dollars'])*100 if m.get('no_bid_dollars') else m.get('no_bid'),
-  'updated_at':now,'source':'Kalshi public API','rules_note':'Use official market rules and CF Benchmarks settlement, not Coinbase spot.'}
+  'target':m.get('floor_strike'),'strike_type':m.get('strike_type'),
+  'rules':m.get('rules_primary'),'rules_secondary':m.get('rules_secondary'),
+  'updated_at':int(time.time()),'source':'Kalshi public API','rules_note':'Use official market rules and CF Benchmarks settlement, not Coinbase spot.'}
 
 def settle(c,now):
  pending=c.execute("SELECT * FROM predictions WHERE status='pending' AND close_ts<=? ORDER BY close_ts LIMIT 25",(now,)).fetchall()
@@ -91,41 +106,67 @@ def settle(c,now):
    market=get_json(KALSHI+'/markets/'+urllib.parse.quote(p['ticker'],safe='')).get('market',{})
    result=str(market.get('result') or '').lower()
    # Closed but not finalized is NOT a settled result.
-   if market.get('status')!='settled' or result not in ('yes','no'):continue
+   if market.get('status') not in ('finalized','settled') or market.get('is_provisional') or result not in ('yes','no'):continue
    outcome='UP' if result=='yes' else 'DOWN'
    c.execute("UPDATE predictions SET status='verified',result=?,verified_at=? WHERE ticker=? AND status='pending'",(outcome,now,p['ticker']))
   except Exception as e:log.warning('Settlement lookup %s: %s',p['ticker'],e)
 
-def cycle():
+def collect_symbol(symbol):
  now=int(time.time())
- for symbol in PRODUCTS:
-  state={'updated':now,'market':None,'market_error':None,'error':None}
-  try:
-   price=coinbase(symbol);state['price']=price
-   with db() as c:
-    c.execute('INSERT OR REPLACE INTO samples VALUES(?,?,?)',(symbol,now,price))
-    c.execute('DELETE FROM samples WHERE ts<?',(now-7*86400,))
-    rows=c.execute('SELECT price FROM samples WHERE symbol=? ORDER BY ts DESC LIMIT 120',(symbol,)).fetchall()
-    state['signal']=indicators([r['price'] for r in reversed(rows)])
-  except Exception as e:state['error']=str(e);log.warning('Coinbase %s: %s',symbol,e)
-  try:
-   state['market']=discover(symbol,now)
-   market=state['market'];signal=state.get('signal',{})
-   if market and signal.get('direction') in ('UP','DOWN'):
-    close=market['close_ts'];deadline=close-30
-    # Lock only in the final 15-minute market interval, before 30-second cutoff.
-    # The ticker uniquely identifies the contract and INSERT OR IGNORE preserves the first call.
-    if close-900<=now<deadline:
-     with db() as c:
-      c.execute('''INSERT OR IGNORE INTO predictions
-       (ticker,symbol,created,lock_deadline,close_ts,direction,score,model_version,reference_price)
-       VALUES(?,?,?,?,?,?,?,?,?)''',
-       (market['ticker'],symbol,now,deadline,close,signal['direction'],signal['score'],'momentum-v1',state.get('price')))
-  except Exception as e:state['market_error']=str(e);log.warning('Kalshi %s: %s',symbol,e)
-  with LOCK:STATE[symbol]=state
+ with LOCK:previous=dict(STATE.get(symbol,{}))
+ state={'updated':now,'market':previous.get('market'),'market_error':None,'error':None,
+        'price':previous.get('price'),'price_updated':previous.get('price_updated')}
  try:
-  with db() as c:settle(c,now)
+  price=coinbase(symbol);sampled=int(time.time())
+  state.update(price=price,price_updated=sampled)
+  with db() as c:
+   c.execute('INSERT OR REPLACE INTO samples VALUES(?,?,?)',(symbol,sampled,price))
+   c.execute('DELETE FROM samples WHERE symbol=? AND ts<?',(symbol,now-7*86400))
+   rows=list(reversed(c.execute('SELECT ts,price FROM samples WHERE symbol=? ORDER BY ts DESC LIMIT 120',(symbol,)).fetchall()))
+   # A restart or network gap cannot masquerade as continuous recent momentum.
+   recent=[]
+   for row in rows:
+    if recent and row['ts']-recent[-1]['ts']>FRESH:recent=[]
+    recent.append(row)
+   state['signal']=indicators([r['price'] for r in recent])
+ except Exception as e:
+  state['error']=str(e);state['signal']=indicators([]);log.warning('Coinbase %s: %s',symbol,e)
+ try:state['market']=discover(symbol,int(time.time()))
+ except Exception as e:state['market_error']=str(e);log.warning('Kalshi %s: %s',symbol,e)
+ now=int(time.time());market=state.get('market');signal=state.get('signal',{})
+ if market and not state['error'] and not state['market_error'] and signal.get('direction') in ('UP','DOWN'):
+  close=market['close_ts'];deadline=close-30
+  if close-900<=now<deadline and now-state['price_updated']<=FRESH and now-market['updated_at']<=FRESH:
+   with db() as c:
+    c.execute('''INSERT OR IGNORE INTO predictions
+     (ticker,symbol,created,lock_deadline,close_ts,direction,score,model_version,reference_price)
+     VALUES(?,?,?,?,?,?,?,?,?)''',
+     (market['ticker'],symbol,now,deadline,close,signal['direction'],signal['score'],'momentum-v1',state['price']))
+ with LOCK:STATE[symbol]=state
+
+
+def cycle():
+ with ThreadPoolExecutor(max_workers=2) as pool:list(pool.map(collect_symbol,PRODUCTS))
+ try:
+  with db() as c:settle(c,int(time.time()))
  except Exception as e:log.warning('Settlement cycle: %s',e)
+
+
+def snapshot():
+ now=int(time.time());payload={'now':now,'started':STARTED,'poll_seconds':POLL,'fresh_seconds':FRESH,'symbols':{}}
+ with LOCK:states={k:dict(v) for k,v in STATE.items()}
+ with db() as c:
+  for sym in PRODUCTS:
+   state=states.get(sym,{'error':'Waiting for first update'})
+   history=c.execute('SELECT ts,price FROM samples WHERE symbol=? AND ts>=? ORDER BY ts',(sym,now-3600)).fetchall()
+   calls=c.execute('SELECT * FROM predictions WHERE symbol=? ORDER BY created DESC LIMIT 200',(sym,)).fetchall()
+   stats=c.execute('''SELECT model_version,COUNT(*) AS total,
+    SUM(CASE WHEN status='verified' THEN 1 ELSE 0 END) AS verified,
+    SUM(CASE WHEN status='verified' AND direction=result THEN 1 ELSE 0 END) AS wins
+    FROM predictions WHERE symbol=? GROUP BY model_version''',(sym,)).fetchall()
+   payload['symbols'][sym]={**state,'history':[dict(r) for r in history],
+    'calls':[dict(r) for r in calls],'stats':[dict(r) for r in stats]}
+ return payload
 
 def collector():
  while True:
@@ -142,17 +183,9 @@ class Handler(SimpleHTTPRequestHandler):
   self.send_header('Content-Length',str(len(b)));self.end_headers();self.wfile.write(b)
  def do_GET(self):
   path=urllib.parse.urlsplit(self.path).path
-  if path=='/health':return self.send_json({'ok':True})
+  if path=='/health':return self.send_json({'ok':True,'uptime_seconds':int(time.time())-STARTED,'poll_seconds':POLL})
   if path=='/api/state':
-   now=int(time.time());payload={'now':now,'symbols':{}}
-   with LOCK:snapshot={k:dict(v) for k,v in STATE.items()}
-   with db() as c:
-    for sym in PRODUCTS:
-     history=c.execute('SELECT ts,price FROM samples WHERE symbol=? ORDER BY ts DESC LIMIT 360',(sym,)).fetchall()
-     calls=c.execute('SELECT * FROM predictions WHERE symbol=? ORDER BY created DESC LIMIT 50',(sym,)).fetchall()
-     payload['symbols'][sym]={**snapshot.get(sym,{'error':'Waiting for first update'}),
-      'history':[dict(r) for r in reversed(history)],'calls':[dict(r) for r in calls]}
-   return self.send_json(payload)
+   return self.send_json(snapshot())
   if path in ('/','/index.html'):
    self.path='/index.html';return super().do_GET()
   self.send_error(404,'Not found')
