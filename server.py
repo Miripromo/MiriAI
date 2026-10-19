@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
+import ichimoku
 
 BASE=Path(__file__).resolve().parent
 DATA=Path(os.getenv('DATA_DIR',str(BASE))); DATA.mkdir(parents=True,exist_ok=True)
@@ -14,6 +15,7 @@ PRODUCTS={'BTC':'BTC-USD','ETH':'ETH-USD'}
 SERIES={'BTC':'KXBTC15M','ETH':'KXETH15M'}
 KALSHI=os.getenv('KALSHI_API_BASE','https://api.elections.kalshi.com/trade-api/v2').rstrip('/')
 STATE={}; LOCK=threading.Lock(); log=logging.getLogger('miri')
+ICHIMOKU_STATE={}
 POLL=max(5,int(os.getenv('POLL_SECONDS','10')))
 STARTED=int(time.time())
 FRESH=max(45,POLL*3)
@@ -35,6 +37,45 @@ def init():
    score REAL NOT NULL, model_version TEXT NOT NULL, reference_price REAL,
    status TEXT NOT NULL DEFAULT 'pending', result TEXT, verified_at INTEGER)''')
   c.execute('CREATE INDEX IF NOT EXISTS predictions_symbol_created ON predictions(symbol,created DESC)')
+  c.execute('''CREATE TABLE IF NOT EXISTS ichimoku_assessments(
+   ticker TEXT PRIMARY KEY, symbol TEXT NOT NULL, created INTEGER NOT NULL,
+   model_version TEXT NOT NULL, direction TEXT NOT NULL, reason TEXT NOT NULL,
+   evidence TEXT NOT NULL)''')
+
+def collect_ichimoku(symbol):
+ """Separate candle worker: slow/failed candle HTTP cannot block spot calls."""
+ attempted=int(time.time())
+ with LOCK:previous=dict(ICHIMOKU_STATE.get(symbol,{}))
+ try:
+  end=attempted//60*60
+  iso=lambda value:datetime.fromtimestamp(value,timezone.utc).isoformat()
+  raw=get_json('https://api.exchange.coinbase.com/products/'+PRODUCTS[symbol]+'/candles',
+   {'granularity':60,'start':iso(end-180*60),'end':iso(end)})
+  received=int(time.time())
+  candles=ichimoku.candles_from_response(raw,attempted)
+  state={**ichimoku.analyze(candles,received),'attempted_at':attempted,
+   'retrieved_at':received,'error':None,'source':'Coinbase Exchange completed 1m candles'}
+ except Exception as e:
+  state={**previous,'attempted_at':attempted,'error':str(e)}
+  log.warning('Ichimoku candles %s: %s',symbol,e)
+ with LOCK:ICHIMOKU_STATE[symbol]=state
+
+def ichimoku_collector():
+ while True:
+  try:
+   with ThreadPoolExecutor(max_workers=2) as pool:list(pool.map(collect_ichimoku,PRODUCTS))
+  except Exception:log.exception('Ichimoku candle worker failed')
+  # One historical-candle request per asset per minute, shortly after close.
+  time.sleep(60-time.time()%60+3)
+
+def record_ichimoku_assessment(symbol,market,state,now):
+ """Freeze context beside a newly inserted baseline call; never backfill."""
+ with LOCK:cloud=dict(ICHIMOKU_STATE.get(symbol,{}))
+ combined=ichimoku.confluence(state.get('signal',{}),cloud,now,state.get('price_updated'),state.get('error'))
+ evidence=json.dumps({'momentum':state.get('signal',{}),'ichimoku':cloud},allow_nan=False)
+ with db() as c:
+  c.execute('INSERT OR IGNORE INTO ichimoku_assessments VALUES(?,?,?,?,?,?,?)',
+   (market['ticker'],symbol,now,ichimoku.MODEL,combined['direction'],combined['reason'],evidence))
 
 def get_json(url,params=None):
  if params:url+='?'+urllib.parse.urlencode(params)
@@ -138,10 +179,13 @@ def collect_symbol(symbol):
   close=market['close_ts'];deadline=close-30
   if close-900<=now<deadline and now-state['price_updated']<=FRESH and now-market['updated_at']<=FRESH:
    with db() as c:
-    c.execute('''INSERT OR IGNORE INTO predictions
+    inserted=c.execute('''INSERT OR IGNORE INTO predictions
      (ticker,symbol,created,lock_deadline,close_ts,direction,score,model_version,reference_price)
      VALUES(?,?,?,?,?,?,?,?,?)''',
-     (market['ticker'],symbol,now,deadline,close,signal['direction'],signal['score'],'momentum-v1',state['price']))
+     (market['ticker'],symbol,now,deadline,close,signal['direction'],signal['score'],'momentum-v1',state['price'])).rowcount
+   if inserted:
+    try:record_ichimoku_assessment(symbol,market,state,now)
+    except Exception:log.exception('Optional Ichimoku assessment failed; baseline call preserved')
  with LOCK:STATE[symbol]=state
 
 
@@ -155,9 +199,22 @@ def cycle():
 def snapshot():
  now=int(time.time());payload={'now':now,'started':STARTED,'poll_seconds':POLL,'fresh_seconds':FRESH,'symbols':{}}
  with LOCK:states={k:dict(v) for k,v in STATE.items()}
+ with LOCK:clouds={k:dict(v) for k,v in ICHIMOKU_STATE.items()}
  with db() as c:
   for sym in PRODUCTS:
    state=states.get(sym,{'error':'Waiting for first update'})
+   cloud=clouds.get(sym,{})
+   combined=ichimoku.confluence(state.get('signal',{}),cloud,now,state.get('price_updated'),state.get('error'))
+   assessments=c.execute('''SELECT a.*,p.close_ts,p.direction AS baseline_direction,p.status,p.result,p.verified_at
+    FROM ichimoku_assessments a JOIN predictions p USING(ticker)
+    WHERE a.symbol=? ORDER BY a.created DESC LIMIT 200''',(sym,)).fetchall()
+   comparison=dict(c.execute('''SELECT COUNT(*) AS recorded,
+    COALESCE(SUM(a.direction IN ('UP','DOWN')),0) AS confirmed,
+    COALESCE(SUM(a.direction IN ('UP','DOWN') AND p.status='verified'),0) AS verified_confirmed,
+    COALESCE(SUM(a.direction=p.result AND a.direction IN ('UP','DOWN') AND p.status='verified'),0) AS correct_confirmed,
+    COALESCE(SUM(p.status='verified'),0) AS baseline_verified,
+    COALESCE(SUM(p.status='verified' AND p.direction=p.result),0) AS baseline_correct
+    FROM ichimoku_assessments a JOIN predictions p USING(ticker) WHERE a.symbol=?''',(sym,)).fetchone())
    history=c.execute('SELECT ts,price FROM samples WHERE symbol=? AND ts>=? ORDER BY ts',(sym,now-3600)).fetchall()
    calls=c.execute('SELECT * FROM predictions WHERE symbol=? ORDER BY created DESC LIMIT 200',(sym,)).fetchall()
    stats=c.execute('''SELECT model_version,COUNT(*) AS total,
@@ -165,7 +222,9 @@ def snapshot():
     SUM(CASE WHEN status='verified' AND direction=result THEN 1 ELSE 0 END) AS wins
     FROM predictions WHERE symbol=? GROUP BY model_version''',(sym,)).fetchall()
    payload['symbols'][sym]={**state,'history':[dict(r) for r in history],
-    'calls':[dict(r) for r in calls],'stats':[dict(r) for r in stats]}
+    'calls':[dict(r) for r in calls],'stats':[dict(r) for r in stats],
+    'ichimoku':cloud,'confluence':combined,'ichimoku_assessments':[dict(r) for r in assessments],
+    'ichimoku_comparison':comparison}
  return payload
 
 def collector():
@@ -193,6 +252,7 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__=='__main__':
  logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
  init();threading.Thread(target=collector,daemon=True).start()
+ threading.Thread(target=ichimoku_collector,daemon=True).start()
  port=int(os.getenv('PORT','8000'))
  print('MIRI AI Kalshi read-only backend listening on',port,flush=True)
  ThreadingHTTPServer(('0.0.0.0',port),Handler).serve_forever()
