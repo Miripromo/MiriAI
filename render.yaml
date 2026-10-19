@@ -4,6 +4,7 @@ services:
     runtime: docker
     plan: starter
     healthCheckPath: /health
+    autoDeploy: false
     disk:
       name: miri-data
       mountPath: /data
