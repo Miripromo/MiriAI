@@ -1,5 +1,6 @@
 'use strict';
-let selected='BTC',data=null,windowSeconds=900,lastResponse=0,connectionOK=false;
+const requestedAsset=new URLSearchParams(location.search).get('asset');
+let selected=['BTC','ETH'].includes(requestedAsset)?requestedAsset:'BTC',data=null,windowSeconds=900,lastResponse=0,connectionOK=false;
 const $=id=>document.getElementById(id);
 const money=n=>typeof n==='number'&&Number.isFinite(n)?n.toLocaleString('en-US',{style:'currency',currency:'USD'}):'—';
 const time=t=>t?new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
@@ -70,6 +71,8 @@ function render(){
  const stats=(x.stats||[]).find(v=>v.model_version===data.model_version)||{verified:0,wins:0,total:0};
  $('wins').textContent=stats.wins;$('losses').textContent=stats.verified-stats.wins;$('pending').textContent=stats.total-stats.verified;$('accuracy').textContent=stats.verified?(100*stats.wins/stats.verified).toFixed(1)+'%':'—';
  $('scored').textContent=stats.verified+' finalized outcomes · '+selected+' · combined model only';$('model-name').textContent=data.model_version;
+ const alerts=data.phone_alerts||{},last=alerts.last||{};
+ $('phone-status').textContent=!alerts.enabled?'Phone alerts are off. Follow PHONE-ALERTS.md to connect your Telegram bot.':!alerts.configured?'Phone alerts need Telegram setup in the server settings.':last.status==='sent'?'Telegram accepted the last alert '+date(last.sent_at)+'. Delivery to your phone depends on Telegram and your phone settings.':last.status==='retry'?'Telegram rate-limited the last attempt. A short, still-valid call may be retried.':['unknown','sending'].includes(last.status)?'Last delivery is unconfirmed; it will not be resent automatically.':last.status==='failed'?'Telegram rejected the last alert. Check the private bot and chat configuration.':'Telegram is configured. Waiting for a new confirmed current-contract call.';
  $('connection').textContent='Collector started '+date(data.started)+' · polling every '+data.poll_seconds+' seconds · last response '+time(data.now);draw(x);timer();
 }
 async function poll(){

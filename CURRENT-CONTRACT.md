@@ -4,6 +4,8 @@ This is the unified replacement for the earlier separate momentum and Ichimoku p
 
 Model: `miri-current-confluence-v1`. This is a deterministic rule set, not a trained AI model or a calibrated win probability. Its future win rate is unknown. The filters below are conservative research choices; they have not been optimized or backtested for a profitability claim. Fewer signals do not automatically mean better returns.
 
+Optional server-side Telegram phone alerts use this same current-call decision and do not change the model. See [PHONE-ALERTS.md](PHONE-ALERTS.md) for private setup, freshness/deduplication rules and delivery limitations.
+
 ## All required checks
 
 1. The API returns the selected asset's official active/open binary market, with a known opening time, a current interval no longer than 15 minutes, no result or provisional flag, and supported greater/greater-or-equal rules. Future/prelisted, expired, paused, wrong-series and unsupported markets abstain. No ticker is guessed from a clock.
@@ -46,7 +48,7 @@ Open http://localhost:8000. Both spot and candle history must be ready; fetching
 
 The tests cover independent formula references, displacement, no lookahead, bar completion and gaps, UP/DOWN/WAIT, current-round timing, future/expired/paused/wrong-asset markets, target/quote/cloud conflicts, stale data, immutable unified records, legacy bypass prevention, rollover and official settlement. Desktop/mobile browser checks cover the single call, asset switching, exact ticker/model/expiry binding, disconnection, feed errors and the cutoff clearing without another poll. These are implementation checks, not a performance backtest.
 
-Review the updated PR before deploying. The full ZIP contains the complete original-style site with the unified model; it replaces the earlier separate-panel package. Keep `server.py`, `ichimoku.py`, `dashboard.js`, `index.html` and `Dockerfile` together at the repository root. Docker copies all required files. Back up SQLite consistently, retain Render's existing `/data` disk, `DATA_DIR=/data`, one instance and `/health` check. Do not replace the service or reset its database. Verify the existing Render service's Auto-Deploy setting separately; this package leaves the blueprint's auto-deploy disabled.
+Review the updated PR before deploying. The full ZIP contains the complete original-style site with the unified model; it replaces the earlier separate-panel package. Keep `server.py`, `ichimoku.py`, `telegram_alerts.py`, `telegram_setup.py`, `dashboard.js`, `index.html` and `Dockerfile` together at the repository root. Docker copies all required files. Back up SQLite consistently, retain Render's existing `/data` disk, `DATA_DIR=/data`, one instance and `/health` check. Do not replace the service or reset its database. Verify the existing Render service's Auto-Deploy setting separately; this package leaves the blueprint's auto-deploy disabled.
 
 After review/merge, use Render's Manual Deploy → Deploy latest commit. Confirm `/api/state` reports `model_version=miri-current-confluence-v1`, one unified `signal`, exact `current_call` binding, WAIT when any check fails, and no new momentum-only records. Observe a new passing contract through official settlement. No production deployment is performed while preparing the PR or ZIP.
 
