@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 import ichimoku
+import telegram_alerts
 
 BASE=Path(__file__).resolve().parent
 DATA=Path(os.getenv('DATA_DIR',str(BASE))); DATA.mkdir(parents=True,exist_ok=True)
@@ -47,6 +48,7 @@ def init():
    score REAL NOT NULL, model_version TEXT NOT NULL, reference_price REAL,
    status TEXT NOT NULL DEFAULT 'pending', result TEXT, verified_at INTEGER,
    evidence TEXT NOT NULL, settlement_evidence TEXT)''')
+  telegram_alerts.init(c)
 
 def collect_ichimoku(symbol):
  """Separate candle worker: slow/failed candle HTTP cannot block spot calls."""
@@ -247,6 +249,7 @@ def snapshot():
     'history':[dict(r) for r in history],'calls':[dict(r) for r in calls],
     'legacy_calls':[dict(r) for r in legacy],'stats':[dict(r) for r in stats],
     'ichimoku':cloud}
+ payload['phone_alerts']=telegram_alerts.public_status(db)
  return payload
 
 def collector():
@@ -276,6 +279,7 @@ if __name__=='__main__':
  logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
  init();threading.Thread(target=collector,daemon=True).start()
  threading.Thread(target=ichimoku_collector,daemon=True).start()
+ threading.Thread(target=telegram_alerts.worker,args=(db,snapshot),daemon=True).start()
  port=int(os.getenv('PORT','8000'))
  print('MIRI AI Kalshi read-only backend listening on',port,flush=True)
  ThreadingHTTPServer(('0.0.0.0',port),Handler).serve_forever()

@@ -2,6 +2,8 @@
 
 Momentum and Ichimoku now drive one current-contract UP/DOWN/WAIT call. See [CURRENT-CONTRACT.md](CURRENT-CONTRACT.md) for the unified model, data/timing checks, historical-record preservation, tests, limitations and release instructions. The new model has no established win rate.
 
+Optional Telegram phone alerts run on the server even with your browser closed. They are disabled until your private bot is configured. See [PHONE-ALERTS.md](PHONE-ALERTS.md) for setup and delivery limitations; keep tokens out of chat and GitHub.
+
 ## What is included
 - Coinbase Exchange BTC/ETH public spot samples (chart and simple momentum model).
 - Kalshi public market discovery for `KXBTC15M` and `KXETH15M` (ticker returned by API, never guessed).
