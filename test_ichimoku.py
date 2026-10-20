@@ -102,11 +102,47 @@ class CalculationTests(unittest.TestCase):
             self.assertEqual(a['cloud_a'],(mid(raw[-35:-26])+mid(raw[-52:-26]))/2)
             self.assertEqual(a['cloud_b'],mid(raw[-78:-26]))
 
-    def test_confluence_requires_full_fresh_agreement(self):
+def market(now=NOW,ticker='KXBTC15M-TEST'):
+    return {'ticker':ticker,'open_ts':now-180,'close_ts':now+720,'updated_at':now,
+            'status':'active','market_type':'binary','strike_type':'greater_or_equal',
+            'target':160,'yes_ask_cents':45,'no_ask_cents':56,'result':''}
+
+
+class ContractGateTests(unittest.TestCase):
+    def decision(self,**changes):
         cloud=ic.analyze(ic.candles_from_response(bars(),NOW),NOW)
-        self.assertEqual(ic.confluence({'direction':'UP'},cloud,NOW,NOW)['direction'],'UP')
-        for momentum,i,now,spot,error in [({'direction':'DOWN'},cloud,NOW,NOW,None),({'direction':'WAIT'},cloud,NOW,NOW,None),({'direction':'UP'},{**cloud,'error':'outage'},NOW,NOW,None),({'direction':'UP'},cloud,NOW+151,NOW+151,None),({'direction':'UP'},cloud,NOW,NOW-46,None),({'direction':'UP'},cloud,NOW,NOW,'outage')]:
-            self.assertEqual(ic.confluence(momentum,i,now,spot,error)['direction'],'WAIT')
+        args={'symbol':'BTC','series':'KXBTC15M','market':market(),
+              'momentum':{'direction':'UP'},'cloud':cloud,'spot':178,
+              'spot_updated':NOW,'now':NOW}
+        args.update(changes);return ic.current_contract(**args)
+    def test_requires_all_checks_and_current_ticker(self):
+        d=self.decision();self.assertEqual(d['direction'],'UP');self.assertEqual(d['ticker'],'KXBTC15M-TEST')
+        self.assertTrue(all(v['passed'] for v in d['checks']))
+    def test_malformed_paused_future_expired_and_wrong_asset_markets(self):
+        for change in [{'open_ts':NOW+10},{'open_ts':None},{'close_ts':NOW},
+                       {'open_ts':NOW-1000},{'status':'closed'},{'status':'paused'},
+                       {'ticker':'KXETH15M-TEST'},{'market_type':'scalar'},
+                       {'strike_type':'between'},{'result':'yes'},{'is_provisional':True}]:
+            with self.subTest(change=change):self.assertEqual(self.decision(market={**market(),**change})['direction'],'WAIT')
+        self.assertEqual(self.decision(market=None)['direction'],'WAIT')
+    def test_cutoff_and_two_current_round_candles(self):
+        self.assertEqual(self.decision(market={**market(),'open_ts':NOW-60,'close_ts':NOW+840})['direction'],'WAIT')
+        self.assertEqual(self.decision(market={**market(),'open_ts':NOW-870,'close_ts':NOW+30})['direction'],'WAIT')
+    def test_stale_feed_disagreement_and_quote_fail_closed(self):
+        cloud=ic.analyze(ic.candles_from_response(bars(),NOW),NOW)
+        for change in [{'spot_updated':NOW-46},{'spot_updated':NOW+1},{'market_error':'outage'},
+                       {'spot_error':'outage'},{'market':{**market(),'updated_at':NOW-46}},
+                       {'momentum':{'direction':'DOWN'}},{'momentum':{'direction':'WAIT'}},
+                       {'cloud':{**cloud,'error':'outage'}},{'cloud':{**cloud,'bar_end':NOW-151}},
+                       {'market':{**market(),'yes_ask_cents':None}},
+                       {'market':{**market(),'yes_ask_cents':100}}]:
+            with self.subTest(change=change):self.assertEqual(self.decision(**change)['direction'],'WAIT')
+    def test_live_cloud_and_target_must_still_agree(self):
+        for spot in (float('nan'),150,160,100):self.assertEqual(self.decision(spot=spot)['direction'],'WAIT')
+        for target in (None,178,200):self.assertEqual(self.decision(market={**market(),'target':target})['direction'],'WAIT')
+    def test_down_uses_no_quote_and_inverse_target_alignment(self):
+        cloud=ic.analyze(ic.candles_from_response(bars(kind='down'),NOW),NOW)
+        self.assertEqual(self.decision(cloud=cloud,momentum={'direction':'DOWN'},spot=220,market={**market(),'target':250})['direction'],'DOWN')
 
 
 class IntegrationTests(unittest.TestCase):
@@ -117,48 +153,75 @@ class IntegrationTests(unittest.TestCase):
         for suffix in ('','-wal','-shm'):Path(str(s.DB)+suffix).unlink(missing_ok=True)
         s.DB=self.old
     def seed(self,now):
-        with s.db() as c:c.executemany('INSERT INTO samples VALUES(?,?,?)',[('BTC',now-(12-i)*s.POLL,100*1.001**i) for i in range(12)])
-    def collect(self,now):
-        market={'ticker':'TEST','close_ts':now+300,'updated_at':now}
-        with patch.object(s.time,'time',return_value=now),patch.object(s,'coinbase',return_value=102),patch.object(s,'discover',return_value=market):s.collect_symbol('BTC')
-    def test_original_call_unchanged_assessment_frozen_once(self):
-        now=NOW;self.seed(now)
-        s.ICHIMOKU_STATE['BTC']=ic.analyze(ic.candles_from_response(bars(),now),now)
-        self.collect(now)
+        with s.db() as c:c.executemany('INSERT OR REPLACE INTO samples VALUES(?,?,?)',[('BTC',now-(12-i)*s.POLL,170*1.001**i) for i in range(12)])
+    def collect(self,now=NOW,m=None,price=178):
+        with patch.object(s.time,'time',return_value=now),patch.object(s,'coinbase',return_value=price),patch.object(s,'discover',return_value=m or market()):s.collect_symbol('BTC')
+    def cloud(self,now=NOW):
+        s.ICHIMOKU_STATE['BTC']=ic.analyze(ic.candles_from_response(bars(now=now),now),now)
+    def snap(self,now=NOW):
+        with patch.object(s.time,'time',return_value=now):return s.snapshot()['symbols']['BTC']
+    def test_one_unified_call_no_momentum_only_call(self):
+        self.seed(NOW);self.cloud();self.collect()
         with s.db() as c:
-            original=dict(c.execute('SELECT * FROM predictions').fetchone());a=dict(c.execute('SELECT * FROM ichimoku_assessments').fetchone())
-        self.assertEqual(original['model_version'],'momentum-v1');self.assertEqual(original['score'],100)
-        self.assertEqual(a['direction'],'UP');self.assertEqual(a['created'],original['created'])
-        s.ICHIMOKU_STATE['BTC']={'error':'later outage'};self.collect(now+10)
-        with s.db() as c:
-            self.assertEqual(dict(c.execute('SELECT * FROM predictions').fetchone()),original)
-            self.assertEqual(dict(c.execute('SELECT * FROM ichimoku_assessments').fetchone()),a)
-    def test_outage_abstains_without_blocking_baseline(self):
-        self.seed(NOW);s.ICHIMOKU_STATE['BTC']={'error':'candles offline'};self.collect(NOW)
-        with s.db() as c:
-            self.assertEqual(c.execute('SELECT direction FROM predictions').fetchone()[0],'UP')
-            self.assertEqual(c.execute('SELECT direction FROM ichimoku_assessments').fetchone()[0],'WAIT')
-    def test_failed_optional_record_does_not_erase_baseline(self):
-        self.seed(NOW)
-        with patch.object(s,'record_ichimoku_assessment',side_effect=OSError('test')):self.collect(NOW)
-        with s.db() as c:self.assertEqual(c.execute('SELECT COUNT(*) FROM predictions').fetchone()[0],1)
-    def test_no_historical_backfill(self):
-        self.seed(NOW)
-        with s.db() as c:c.execute("INSERT INTO predictions(ticker,symbol,created,lock_deadline,close_ts,direction,score,model_version) VALUES('TEST','BTC',1,2,3,'DOWN',30,'momentum-v1')")
-        self.collect(NOW)
-        with s.db() as c:self.assertEqual(c.execute('SELECT COUNT(*) FROM ichimoku_assessments').fetchone()[0],0)
+            call=dict(c.execute('SELECT * FROM contract_calls').fetchone())
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM predictions').fetchone()[0],0)
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM ichimoku_assessments').fetchone()[0],0)
+        self.assertEqual(call['model_version'],ic.MODEL)
+        self.assertTrue(all(v['passed'] for v in json.loads(call['evidence'])['checks']))
+        self.assertEqual(self.snap()['signal']['direction'],'UP')
+        self.collect(NOW+10)
+        with s.db() as c:self.assertEqual(dict(c.execute('SELECT * FROM contract_calls').fetchone()),call)
+    def test_ichimoku_outage_prevents_any_call(self):
+        self.seed(NOW);s.ICHIMOKU_STATE['BTC']={'error':'offline'};self.collect()
+        with s.db() as c:self.assertEqual(c.execute('SELECT COUNT(*) FROM contract_calls').fetchone()[0],0)
+        self.assertEqual(self.snap()['signal']['direction'],'WAIT')
+    def test_closed_and_next_round_never_reuse_old_call(self):
+        self.seed(NOW);self.cloud();self.collect()
+        self.assertIsNone(self.snap(NOW+721)['current_call'])
+        self.assertEqual(self.snap(NOW+721)['signal']['direction'],'WAIT')
+        with s.LOCK:s.STATE['BTC']['market']=market(NOW+900,'KXBTC15M-NEXT')
+        self.assertIsNone(self.snap()['current_call']);self.assertEqual(self.snap()['signal']['direction'],'WAIT')
+    def test_legacy_current_ticker_cannot_bypass_combined_checks(self):
+        with s.db() as c:c.execute("INSERT INTO predictions(ticker,symbol,created,lock_deadline,close_ts,direction,score,model_version) VALUES('KXBTC15M-TEST','BTC',1,2,3,'UP',100,'momentum-v1')")
+        self.seed(NOW);self.collect()
+        self.assertIsNone(self.snap()['current_call']);self.assertEqual(self.snap()['signal']['direction'],'WAIT')
+        self.cloud();self.collect(NOW+10)
+        self.assertEqual(self.snap(NOW+10)['current_call']['model_version'],ic.MODEL)
+        with s.db() as c:self.assertEqual(c.execute('SELECT model_version FROM predictions').fetchone()[0],'momentum-v1')
+    def test_snapshot_never_emits_unsaved_or_reverse_call(self):
+        self.seed(NOW);self.cloud();self.collect()
+        with s.db() as c:c.execute("UPDATE contract_calls SET direction='DOWN'")
+        self.assertEqual(self.snap()['signal']['direction'],'WAIT')
+        with s.db() as c:c.execute('DELETE FROM contract_calls')
+        self.assertEqual(self.snap()['signal']['direction'],'WAIT')
+    def test_cutoff_stale_quotes_and_target_conflict_prevent_records(self):
+        for bad in [{**market(),'close_ts':NOW+30,'open_ts':NOW-870},
+                    {**market(),'updated_at':NOW-46},{**market(),'target':200},
+                    {**market(),'open_ts':NOW+1}]:
+            self.seed(NOW);self.cloud();self.collect(m=bad)
+        with s.db() as c:self.assertEqual(c.execute('SELECT COUNT(*) FROM contract_calls').fetchone()[0],0)
     def test_collector_request_and_failure(self):
         with patch.object(s.time,'time',return_value=NOW),patch.object(s,'get_json',return_value=bars()[::-1]) as request:s.collect_ichimoku('BTC')
-        self.assertTrue(s.ICHIMOKU_STATE['BTC']['ready'])
-        self.assertEqual(request.call_args.args[1]['granularity'],60)
+        self.assertTrue(s.ICHIMOKU_STATE['BTC']['ready']);self.assertEqual(request.call_args.args[1]['granularity'],60)
         with patch.object(s,'get_json',side_effect=OSError('offline')):s.collect_ichimoku('BTC')
         self.assertIn('offline',s.ICHIMOKU_STATE['BTC']['error'])
-    def test_forward_stats_use_only_official_verified_results(self):
-        self.seed(NOW);s.ICHIMOKU_STATE['BTC']=ic.analyze(ic.candles_from_response(bars(),NOW),NOW);self.collect(NOW)
-        a=s.snapshot()['symbols']['BTC']['ichimoku_comparison'];self.assertEqual(a['confirmed'],1);self.assertEqual(a['verified_confirmed'],0)
-        with patch.object(s,'get_json',return_value={'market':{'status':'finalized','result':'yes'}}):
-            with s.db() as c:s.settle(c,NOW+400)
-        a=s.snapshot()['symbols']['BTC']['ichimoku_comparison'];self.assertEqual(a['correct_confirmed'],1);self.assertEqual(a['baseline_correct'],1)
+    def test_discovery_excludes_prelisted_and_bad_status(self):
+        raw=[{**market(),'ticker':'KXBTC15M-FUTURE','open_time':NOW+10,'close_time':NOW+910},
+             {**market(),'ticker':'KXBTC15M-PAUSED','status':'paused','open_time':NOW-180,'close_time':NOW+720},
+             {**market(),'open_time':NOW-180,'close_time':NOW+720}]
+        with patch.object(s,'get_json',return_value={'markets':raw}):self.assertEqual(s.discover('BTC',NOW)['ticker'],'KXBTC15M-TEST')
+    def test_only_matching_final_official_results_score_unified_model(self):
+        self.seed(NOW);self.cloud();self.collect()
+        for response in [{'ticker':'KXBTC15M-TEST','status':'closed','result':'yes'},
+                         {'ticker':'KXBTC15M-WRONG','status':'finalized','result':'yes'},
+                         {'ticker':'KXBTC15M-TEST','status':'finalized','result':'yes','is_provisional':True}]:
+            with patch.object(s,'get_json',return_value={'market':response}):
+                with s.db() as c:s.settle(c,NOW+800)
+            self.assertEqual(self.snap(NOW+800)['stats'][0]['verified'],0)
+        with patch.object(s,'get_json',return_value={'market':{'ticker':'KXBTC15M-TEST','status':'finalized','result':'yes'}}):
+            with s.db() as c:s.settle(c,NOW+800)
+        self.assertEqual(self.snap(NOW+800)['stats'][0]['wins'],1)
+        with s.db() as c:self.assertIn('finalized',c.execute('SELECT settlement_evidence FROM contract_calls').fetchone()[0])
 
 
 if __name__=='__main__':unittest.main()

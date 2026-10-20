@@ -41,6 +41,12 @@ def init():
    ticker TEXT PRIMARY KEY, symbol TEXT NOT NULL, created INTEGER NOT NULL,
    model_version TEXT NOT NULL, direction TEXT NOT NULL, reason TEXT NOT NULL,
    evidence TEXT NOT NULL)''')
+  c.execute('''CREATE TABLE IF NOT EXISTS contract_calls(
+   ticker TEXT PRIMARY KEY, symbol TEXT NOT NULL, created INTEGER NOT NULL,
+   lock_deadline INTEGER NOT NULL, close_ts INTEGER NOT NULL, direction TEXT NOT NULL,
+   score REAL NOT NULL, model_version TEXT NOT NULL, reference_price REAL,
+   status TEXT NOT NULL DEFAULT 'pending', result TEXT, verified_at INTEGER,
+   evidence TEXT NOT NULL, settlement_evidence TEXT)''')
 
 def collect_ichimoku(symbol):
  """Separate candle worker: slow/failed candle HTTP cannot block spot calls."""
@@ -68,14 +74,10 @@ def ichimoku_collector():
   # One historical-candle request per asset per minute, shortly after close.
   time.sleep(60-time.time()%60+3)
 
-def record_ichimoku_assessment(symbol,market,state,now):
- """Freeze context beside a newly inserted baseline call; never backfill."""
- with LOCK:cloud=dict(ICHIMOKU_STATE.get(symbol,{}))
- combined=ichimoku.confluence(state.get('signal',{}),cloud,now,state.get('price_updated'),state.get('error'))
- evidence=json.dumps({'momentum':state.get('signal',{}),'ichimoku':cloud},allow_nan=False)
- with db() as c:
-  c.execute('INSERT OR IGNORE INTO ichimoku_assessments VALUES(?,?,?,?,?,?,?)',
-   (market['ticker'],symbol,now,ichimoku.MODEL,combined['direction'],combined['reason'],evidence))
+def evaluate(symbol,state,cloud,now):
+ return ichimoku.current_contract(symbol,SERIES[symbol],state.get('market'),
+  state.get('momentum',{}),cloud,state.get('price'),state.get('price_updated'),now,
+  state.get('error'),state.get('market_error'),FRESH)
 
 def get_json(url,params=None):
  if params:url+='?'+urllib.parse.urlencode(params)
@@ -125,14 +127,16 @@ def discover(symbol,now):
  for m in result.get('markets',[]):
   close=ts(m.get('close_time')) or ts(m.get('expiration_time'))
   opened=ts(m.get('open_time'))
-  if not close or not (now<close<=now+900):continue
+  if not close or not opened or not (opened<=now<close and 0<close-opened<=900):continue
   # Prelisted future markets must not be mistaken for currently active markets.
-  if opened and opened>now:continue
+  if m.get('status') not in ('active','open') or m.get('result'):continue
+  if not str(m.get('ticker','')).startswith(SERIES[symbol]+'-'):continue
   candidates.append((close,m))
  if not candidates:return None
  candidates.sort(key=lambda item:item[0]);close,m=candidates[0]
  return {'ticker':m['ticker'],'close_ts':close,'open_ts':ts(m.get('open_time')),
   'title':m.get('title'),'status':m.get('status'),'result':m.get('result'),
+  'market_type':m.get('market_type'),'is_provisional':m.get('is_provisional',False),
   'yes_ask_cents':cents(m,'yes'),'no_ask_cents':cents(m,'no'),
   'yes_bid_cents':float(m['yes_bid_dollars'])*100 if m.get('yes_bid_dollars') else m.get('yes_bid'),
   'no_bid_cents':float(m['no_bid_dollars'])*100 if m.get('no_bid_dollars') else m.get('no_bid'),
@@ -141,16 +145,24 @@ def discover(symbol,now):
   'updated_at':int(time.time()),'source':'Kalshi public API','rules_note':'Use official market rules and CF Benchmarks settlement, not Coinbase spot.'}
 
 def settle(c,now):
- pending=c.execute("SELECT * FROM predictions WHERE status='pending' AND close_ts<=? ORDER BY close_ts LIMIT 25",(now,)).fetchall()
- for p in pending:
-  try:
-   market=get_json(KALSHI+'/markets/'+urllib.parse.quote(p['ticker'],safe='')).get('market',{})
-   result=str(market.get('result') or '').lower()
-   # Closed but not finalized is NOT a settled result.
-   if market.get('status') not in ('finalized','settled') or market.get('is_provisional') or result not in ('yes','no'):continue
-   outcome='UP' if result=='yes' else 'DOWN'
-   c.execute("UPDATE predictions SET status='verified',result=?,verified_at=? WHERE ticker=? AND status='pending'",(outcome,now,p['ticker']))
-  except Exception as e:log.warning('Settlement lookup %s: %s',p['ticker'],e)
+ # Keep historical models intact; new unified calls have their own records.
+ cache={}
+ for table in ('contract_calls','predictions'):
+  pending=c.execute("SELECT * FROM "+table+" WHERE status='pending' AND close_ts<=? ORDER BY close_ts LIMIT 25",(now,)).fetchall()
+  for p in pending:
+   try:
+    if p['ticker'] not in cache:
+     cache[p['ticker']]=get_json(KALSHI+'/markets/'+urllib.parse.quote(p['ticker'],safe='')).get('market',{})
+    market=cache[p['ticker']];result=str(market.get('result') or '').lower()
+    if market.get('ticker')!=p['ticker']:raise ValueError('Settlement ticker mismatch')
+    if market.get('status') not in ('finalized','settled') or market.get('is_provisional') or result not in ('yes','no'):continue
+    outcome='UP' if result=='yes' else 'DOWN'
+    if table=='contract_calls':
+     evidence=json.dumps({k:market.get(k) for k in ('ticker','status','result','is_provisional','settlement_ts','settlement_value_dollars')})
+     c.execute("UPDATE contract_calls SET status='verified',result=?,verified_at=?,settlement_evidence=? WHERE ticker=? AND status='pending'",(outcome,now,evidence,p['ticker']))
+    else:
+     c.execute("UPDATE predictions SET status='verified',result=?,verified_at=? WHERE ticker=? AND status='pending'",(outcome,now,p['ticker']))
+   except Exception as e:log.warning('Settlement lookup %s: %s',p['ticker'],e)
 
 def collect_symbol(symbol):
  now=int(time.time())
@@ -169,23 +181,24 @@ def collect_symbol(symbol):
    for row in rows:
     if recent and row['ts']-recent[-1]['ts']>FRESH:recent=[]
     recent.append(row)
-   state['signal']=indicators([r['price'] for r in recent])
+   state['momentum']=indicators([r['price'] for r in recent])
  except Exception as e:
-  state['error']=str(e);state['signal']=indicators([]);log.warning('Coinbase %s: %s',symbol,e)
+  state['error']=str(e);state['momentum']=indicators([]);log.warning('Coinbase %s: %s',symbol,e)
  try:state['market']=discover(symbol,int(time.time()))
  except Exception as e:state['market_error']=str(e);log.warning('Kalshi %s: %s',symbol,e)
- now=int(time.time());market=state.get('market');signal=state.get('signal',{})
- if market and not state['error'] and not state['market_error'] and signal.get('direction') in ('UP','DOWN'):
-  close=market['close_ts'];deadline=close-30
-  if close-900<=now<deadline and now-state['price_updated']<=FRESH and now-market['updated_at']<=FRESH:
-   with db() as c:
-    inserted=c.execute('''INSERT OR IGNORE INTO predictions
-     (ticker,symbol,created,lock_deadline,close_ts,direction,score,model_version,reference_price)
-     VALUES(?,?,?,?,?,?,?,?,?)''',
-     (market['ticker'],symbol,now,deadline,close,signal['direction'],signal['score'],'momentum-v1',state['price'])).rowcount
-   if inserted:
-    try:record_ichimoku_assessment(symbol,market,state,now)
-    except Exception:log.exception('Optional Ichimoku assessment failed; baseline call preserved')
+ now=int(time.time())
+ with LOCK:cloud=dict(ICHIMOKU_STATE.get(symbol,{}))
+ signal=evaluate(symbol,state,cloud,now)
+ if signal['direction'] in ('UP','DOWN'):
+  market=state['market']
+  evidence=json.dumps({'market':market,'momentum':state['momentum'],'ichimoku':cloud,
+   'checks':signal['checks'],'recorded_at':now},allow_nan=False)
+  with db() as c:
+   c.execute('''INSERT OR IGNORE INTO contract_calls
+    (ticker,symbol,created,lock_deadline,close_ts,direction,score,model_version,reference_price,evidence)
+    VALUES(?,?,?,?,?,?,?,?,?,?)''',
+    (market['ticker'],symbol,now,market['close_ts']-30,market['close_ts'],signal['direction'],
+     state['momentum']['score'],ichimoku.MODEL,state['price'],evidence))
  with LOCK:STATE[symbol]=state
 
 
@@ -197,34 +210,43 @@ def cycle():
 
 
 def snapshot():
- now=int(time.time());payload={'now':now,'started':STARTED,'poll_seconds':POLL,'fresh_seconds':FRESH,'symbols':{}}
- with LOCK:states={k:dict(v) for k,v in STATE.items()}
- with LOCK:clouds={k:dict(v) for k,v in ICHIMOKU_STATE.items()}
+ now=int(time.time());payload={'now':now,'started':STARTED,'model_version':ichimoku.MODEL,
+  'poll_seconds':POLL,'fresh_seconds':FRESH,'symbols':{}}
+ with LOCK:
+  states={k:dict(v) for k,v in STATE.items()}
+  clouds={k:dict(v) for k,v in ICHIMOKU_STATE.items()}
  with db() as c:
   for sym in PRODUCTS:
    state=states.get(sym,{'error':'Waiting for first update'})
    cloud=clouds.get(sym,{})
-   combined=ichimoku.confluence(state.get('signal',{}),cloud,now,state.get('price_updated'),state.get('error'))
-   assessments=c.execute('''SELECT a.*,p.close_ts,p.direction AS baseline_direction,p.status,p.result,p.verified_at
-    FROM ichimoku_assessments a JOIN predictions p USING(ticker)
-    WHERE a.symbol=? ORDER BY a.created DESC LIMIT 200''',(sym,)).fetchall()
-   comparison=dict(c.execute('''SELECT COUNT(*) AS recorded,
-    COALESCE(SUM(a.direction IN ('UP','DOWN')),0) AS confirmed,
-    COALESCE(SUM(a.direction IN ('UP','DOWN') AND p.status='verified'),0) AS verified_confirmed,
-    COALESCE(SUM(a.direction=p.result AND a.direction IN ('UP','DOWN') AND p.status='verified'),0) AS correct_confirmed,
-    COALESCE(SUM(p.status='verified'),0) AS baseline_verified,
-    COALESCE(SUM(p.status='verified' AND p.direction=p.result),0) AS baseline_correct
-    FROM ichimoku_assessments a JOIN predictions p USING(ticker) WHERE a.symbol=?''',(sym,)).fetchone())
+   signal=evaluate(sym,state,cloud,now)
+   market=state.get('market') or {}
+   current=c.execute('SELECT * FROM contract_calls WHERE ticker=? AND symbol=? AND model_version=?',
+    (market.get('ticker'),sym,ichimoku.MODEL)).fetchone()
+   if current and (signal.get('ticker')!=current['ticker'] or current['close_ts']!=market.get('close_ts') or
+    not market.get('open_ts',now+1)<=current['created']<=now or
+    current['created']>=current['lock_deadline'] or current['status']!='pending'):
+    current=None
+   # A saved forecast is immutable. Never issue a reversal for the same ticker,
+   # or expose a legacy/expired call as this round's current call.
+   if signal['direction'] in ('UP','DOWN'):
+    if not current:
+     signal.update(direction='WAIT',reason='Checks pass; waiting for collector to lock this contract')
+    elif current['direction']!=signal['direction']:
+     signal.update(direction='WAIT',reason='Conditions conflict with the saved call; no second call for this contract')
+   live=signal.get('ticker') and signal.get('close_ts',0)>now
+   current=dict(current) if current and live else None
    history=c.execute('SELECT ts,price FROM samples WHERE symbol=? AND ts>=? ORDER BY ts',(sym,now-3600)).fetchall()
-   calls=c.execute('SELECT * FROM predictions WHERE symbol=? ORDER BY created DESC LIMIT 200',(sym,)).fetchall()
+   calls=c.execute('SELECT * FROM contract_calls WHERE symbol=? ORDER BY created DESC LIMIT 200',(sym,)).fetchall()
+   legacy=c.execute('SELECT * FROM predictions WHERE symbol=? ORDER BY created DESC LIMIT 200',(sym,)).fetchall()
    stats=c.execute('''SELECT model_version,COUNT(*) AS total,
     SUM(CASE WHEN status='verified' THEN 1 ELSE 0 END) AS verified,
     SUM(CASE WHEN status='verified' AND direction=result THEN 1 ELSE 0 END) AS wins
-    FROM predictions WHERE symbol=? GROUP BY model_version''',(sym,)).fetchall()
-   payload['symbols'][sym]={**state,'history':[dict(r) for r in history],
-    'calls':[dict(r) for r in calls],'stats':[dict(r) for r in stats],
-    'ichimoku':cloud,'confluence':combined,'ichimoku_assessments':[dict(r) for r in assessments],
-    'ichimoku_comparison':comparison}
+    FROM contract_calls WHERE symbol=? GROUP BY model_version''',(sym,)).fetchall()
+   payload['symbols'][sym]={**state,'signal':signal,'current_call':current,
+    'history':[dict(r) for r in history],'calls':[dict(r) for r in calls],
+    'legacy_calls':[dict(r) for r in legacy],'stats':[dict(r) for r in stats],
+    'ichimoku':cloud}
  return payload
 
 def collector():
@@ -247,6 +269,7 @@ class Handler(SimpleHTTPRequestHandler):
    return self.send_json(snapshot())
   if path in ('/','/index.html'):
    self.path='/index.html';return super().do_GET()
+  if path=='/dashboard.js':return super().do_GET()
   self.send_error(404,'Not found')
 
 if __name__=='__main__':

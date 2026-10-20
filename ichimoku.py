@@ -4,7 +4,7 @@ import math
 PERIOD=60
 MIN_BARS=78  # 52-period Span B observed 26 periods ago is today's cloud.
 MAX_AGE=150
-MODEL='momentum-v1-ichimoku-shadow-v1'
+MODEL='miri-current-confluence-v1'
 
 
 def candles_from_response(raw, now):
@@ -89,24 +89,67 @@ def analyze(candles, now):
     return result
 
 
-def confluence(momentum, cloud, now, spot_updated=None, spot_error=None):
-    result={'direction':'WAIT','model_version':MODEL,'reason':'Ichimoku unavailable',
-            'momentum_direction':momentum.get('direction','WAIT'),
-            'ichimoku_direction':cloud.get('direction','WAIT')}
+def current_contract(symbol, series, market, momentum, cloud, spot, spot_updated,
+                     now, spot_error=None, market_error=None, fresh_seconds=45):
+    """One conservative, contract-scoped forecast. No calibrated win-rate claim.
+
+    Coinbase/target agreement is a proxy check, never a settlement substitute.
+    Historical Ichimoku context is allowed, but two latest completed bars must
+    fall inside the actual current market interval before a call is eligible.
+    """
+    checks=[]
+    result={'direction':'WAIT','model_version':MODEL,'ticker':None,'close_ts':None,
+            'reason':'Waiting for current contract','checks':checks}
+
+    def check(label,passed,detail):
+        checks.append({'label':label,'passed':bool(passed),'detail':detail})
+        return bool(passed)
+
+    market=market or {}
+    opened=market.get('open_ts');closed=market.get('close_ts')
+    ticker=market.get('ticker')
+    numeric=lambda v:isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v)
+    active=(isinstance(ticker,str) and ticker.startswith(series+'-')
+            and numeric(opened) and numeric(closed) and 0<closed-opened<=900
+            and opened<=now<closed and market.get('status') in ('active','open')
+            and not market.get('result') and not market.get('is_provisional')
+            and market.get('market_type')=='binary'
+            and market.get('strike_type') in ('greater','greater_or_equal'))
+    check('Current official contract',active,'Requires a matching, open binary 15-minute contract with supported rules')
+    result.update(ticker=ticker if active else None,close_ts=closed if active else None,
+                  open_ts=opened if active else None)
+    updated=market.get('updated_at')
+    check('Fresh Kalshi lookup',not market_error and numeric(updated) and 0<=now-updated<=fresh_seconds,
+          market_error or 'Last successful official market lookup must be fresh')
+    check('Recording window',active and now<closed-30,
+          'No new calls or active entry display in the last 30 seconds')
+    check('Fresh Coinbase spot',not spot_error and numeric(spot) and spot>0 and numeric(spot_updated) and 0<=now-spot_updated<=fresh_seconds,
+          spot_error or 'Spot data must be recent and valid')
     end=cloud.get('bar_end')
-    if not cloud.get('ready') or cloud.get('error') or end is None or not 0<=now-end<=MAX_AGE:
-        result['reason']=cloud.get('error') or cloud.get('reason') or 'Ichimoku stale'
-        if cloud.get('ready') and not cloud.get('error'):
-            result['reason']='Ichimoku candles stale; combined analysis paused'
-        return result
-    if spot_error or spot_updated is None or not 0<=now-spot_updated<=45:
-        result['reason']='Fresh spot momentum unavailable'
-        return result
+    cloud_ready=cloud.get('ready') and not cloud.get('error') and numeric(end) and 0<=now-end<=MAX_AGE
+    check('Completed Ichimoku candles',cloud_ready,cloud.get('error') or cloud.get('reason') or 'Need 78 consecutive completed candles')
+    check('Current-round candles',active and cloud_ready and end>=opened+120,
+          'Wait for at least two completed one-minute candles from this contract')
     direction=momentum.get('direction')
-    if direction not in ('UP','DOWN'):
-        result['reason']='Original momentum abstains'
-    elif cloud.get('direction')!=direction:
-        result['reason']='Momentum and Ichimoku do not fully agree'
-    else:
-        result.update(direction=direction,reason='Original momentum and all Ichimoku checks agree')
+    check('Momentum and Ichimoku agreement',direction in ('UP','DOWN') and cloud_ready and cloud.get('direction')==direction,
+          'Momentum, cloud position, Tenkan/Kijun, cloud ordering and Chikou must align')
+    levels=[cloud.get(k) for k in ('cloud_top','cloud_bottom','kijun')]
+    live_aligned=numeric(spot) and all(numeric(v) for v in levels) and (
+        direction=='UP' and spot>max(levels[0],levels[2]) or
+        direction=='DOWN' and spot<min(levels[1],levels[2]))
+    check('Live price still aligned',live_aligned,'Spot must remain beyond the cloud and Kijun on the confirmed side')
+    target=market.get('target');candle_close=cloud.get('close')
+    target_aligned=all(numeric(v) and v>0 for v in (target,spot,candle_close)) and (
+        direction=='UP' and min(spot,candle_close)>target or
+        direction=='DOWN' and max(spot,candle_close)<target)
+    check('Contract target alignment',target_aligned,
+          'Both Coinbase spot and the completed close must be on the called side of the official target; Coinbase is a proxy')
+    side='yes' if direction=='UP' else 'no'
+    ask=market.get(side+'_ask_cents')
+    check('Reference quote available',numeric(ask) and 0<ask<100,
+          'Selected side needs a valid ask; this is not an executable price or an estimate of value')
+    failures=[c['label'] for c in checks if not c['passed']]
+    result['reason']='Waiting: '+', '.join(failures) if failures else 'All momentum, Ichimoku and current-contract checks agree'
+    if not failures:
+        result.update(direction=direction,side=side.upper(),ask_cents=ask)
     return result
