@@ -1,6 +1,6 @@
 # MIRI AI — Kalshi public read-only integration
 
-Momentum and Ichimoku now drive one current-contract UP/DOWN/WAIT call. See [CURRENT-CONTRACT.md](CURRENT-CONTRACT.md) for the unified model, data/timing checks, historical-record preservation, tests, limitations and release instructions. The new model has no established win rate.
+Ichimoku now drives one current-contract UP/DOWN/WAIT call; momentum is informational and no longer blocks it. See [CURRENT-CONTRACT.md](CURRENT-CONTRACT.md) for the unified model, data/timing checks, historical-record preservation, tests, limitations and release instructions. The new model has no established win rate.
 
 Optional Telegram phone alerts run on the server even with your browser closed. They are disabled until your private bot is configured. See [PHONE-ALERTS.md](PHONE-ALERTS.md) for setup and delivery limitations; keep tokens out of chat and GitHub.
 

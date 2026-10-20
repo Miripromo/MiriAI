@@ -61,7 +61,7 @@ function render(){
  const checks=s.checks||[],passed=checks.filter(v=>v.passed).length;
  $('checks-count').textContent=passed+' / '+checks.length;$('checks-bar').style.width=(checks.length?100*passed/checks.length:0)+'%';
  const list=$('criteria');list.replaceChildren();for(const check of checks){const item=document.createElement('li');item.textContent=(check.passed?'✓ ':'○ ')+check.label;item.className=check.passed?'green':'muted';item.title=check.detail;list.append(item);}
- $('inputs').textContent='Tenkan '+money(i.tenkan)+' · Kijun '+money(i.kijun)+' · Current cloud '+money(i.cloud_bottom)+' to '+money(i.cloud_top)+' · Chikou '+(i.chikou||'unavailable')+' · Completed candle ended '+date(i.bar_end)+' · Momentum '+(momo.momentum_pct==null?'—':momo.momentum_pct.toFixed(4)+'%');
+ $('inputs').textContent='Tenkan '+money(i.tenkan)+' · Kijun '+money(i.kijun)+' · Current cloud '+money(i.cloud_bottom)+' to '+money(i.cloud_top)+' · Chikou '+(i.chikou||'unavailable')+' · Completed candle ended '+date(i.bar_end)+' · Momentum (informational) '+(momo.momentum_pct==null?'—':momo.momentum_pct.toFixed(4)+'%');
  const body=$('calls');body.replaceChildren();const calls=historyRows(x);
  if(!calls.length){const td=body.insertRow().insertCell();td.colSpan=5;td.className='empty';td.textContent='No saved calls yet. All checks must pass for a current contract.';}
  for(const c of calls){const tr=body.insertRow();tr.title=c.ticker;[date(c.close_ts),time(c.created),c.direction].forEach(value=>tr.insertCell().textContent=value);const td=tr.insertCell();td.className='evidence muted';td.textContent=c.model_version;

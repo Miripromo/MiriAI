@@ -132,7 +132,7 @@ class ContractGateTests(unittest.TestCase):
         cloud=ic.analyze(ic.candles_from_response(bars(),NOW),NOW)
         for change in [{'spot_updated':NOW-46},{'spot_updated':NOW+1},{'market_error':'outage'},
                        {'spot_error':'outage'},{'market':{**market(),'updated_at':NOW-46}},
-                       {'momentum':{'direction':'DOWN'}},{'momentum':{'direction':'WAIT'}},
+                       {'cloud':{**cloud,'direction':'WAIT'}},
                        {'cloud':{**cloud,'error':'outage'}},{'cloud':{**cloud,'bar_end':NOW-151}},
                        {'market':{**market(),'yes_ask_cents':None}},
                        {'market':{**market(),'yes_ask_cents':100}}]:
@@ -140,6 +140,17 @@ class ContractGateTests(unittest.TestCase):
     def test_live_cloud_and_target_must_still_agree(self):
         for spot in (float('nan'),150,160,100):self.assertEqual(self.decision(spot=spot)['direction'],'WAIT')
         for target in (None,178,200):self.assertEqual(self.decision(market={**market(),'target':target})['direction'],'WAIT')
+    def test_momentum_no_longer_vetoes_confirmed_ichimoku(self):
+        for momentum in ({'direction':'DOWN'},{'direction':'WAIT'},{}):
+            self.assertEqual(self.decision(momentum=momentum)['direction'],'UP')
+        cloud=ic.analyze(ic.candles_from_response(bars(kind='down'),NOW),NOW)
+        self.assertEqual(self.decision(cloud=cloud,momentum={'direction':'UP'},spot=220,market={**market(),'target':250})['direction'],'DOWN')
+    def test_live_guard_still_blocks_pullback_even_when_target_passes(self):
+        decision=self.decision(spot=150,market={**market(),'target':140})
+        self.assertEqual(decision['direction'],'WAIT')
+        checks={v['label']:v['passed'] for v in decision['checks']}
+        self.assertTrue(checks['Ichimoku trend confirmation']);self.assertTrue(checks['Contract target alignment'])
+        self.assertFalse(checks['Live price still aligned'])
     def test_down_uses_no_quote_and_inverse_target_alignment(self):
         cloud=ic.analyze(ic.candles_from_response(bars(kind='down'),NOW),NOW)
         self.assertEqual(self.decision(cloud=cloud,momentum={'direction':'DOWN'},spot=220,market={**market(),'target':250})['direction'],'DOWN')
@@ -194,6 +205,22 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(self.snap()['signal']['direction'],'WAIT')
         with s.db() as c:c.execute('DELETE FROM contract_calls')
         self.assertEqual(self.snap()['signal']['direction'],'WAIT')
+    def test_previous_model_current_call_is_not_rewritten_or_replayed(self):
+        self.seed(NOW);self.cloud();self.collect()
+        with s.db() as c:c.execute("UPDATE contract_calls SET model_version='miri-current-confluence-v1'")
+        self.collect(NOW+10)
+        snap=self.snap(NOW+10)
+        self.assertEqual(snap['signal']['direction'],'WAIT');self.assertIn('next contract',snap['signal']['reason'])
+        self.assertIsNone(snap['current_call'])
+        with s.db() as c:
+            self.assertEqual(c.execute('SELECT COUNT(*) FROM contract_calls').fetchone()[0],1)
+            self.assertEqual(c.execute('SELECT model_version FROM contract_calls').fetchone()[0],'miri-current-confluence-v1')
+    def test_ichimoku_can_issue_call_without_momentum_warmup(self):
+        self.cloud();self.collect()
+        snap=self.snap()
+        self.assertEqual(snap['momentum']['direction'],'WAIT')
+        self.assertEqual(snap['signal']['direction'],'UP')
+        self.assertEqual(snap['current_call']['model_version'],ic.MODEL)
     def test_cutoff_stale_quotes_and_target_conflict_prevent_records(self):
         for bad in [{**market(),'close_ts':NOW+30,'open_ts':NOW-870},
                     {**market(),'updated_at':NOW-46},{**market(),'target':200},

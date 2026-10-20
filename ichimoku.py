@@ -4,7 +4,7 @@ import math
 PERIOD=60
 MIN_BARS=78  # 52-period Span B observed 26 periods ago is today's cloud.
 MAX_AGE=150
-MODEL='miri-current-confluence-v1'
+MODEL='miri-current-confluence-v2'
 
 
 def candles_from_response(raw, now):
@@ -130,9 +130,11 @@ def current_contract(symbol, series, market, momentum, cloud, spot, spot_updated
     check('Completed Ichimoku candles',cloud_ready,cloud.get('error') or cloud.get('reason') or 'Need 78 consecutive completed candles')
     check('Current-round candles',active and cloud_ready and end>=opened+120,
           'Wait for at least two completed one-minute candles from this contract')
-    direction=momentum.get('direction')
-    check('Momentum and Ichimoku agreement',direction in ('UP','DOWN') and cloud_ready and cloud.get('direction')==direction,
-          'Momentum, cloud position, Tenkan/Kijun, cloud ordering and Chikou must align')
+    # Momentum is retained in recorded diagnostics, but no longer vetoes an
+    # otherwise confirmed Ichimoku trend. Keep the live-price guard below.
+    direction=cloud.get('direction')
+    check('Ichimoku trend confirmation',cloud_ready and direction in ('UP','DOWN'),
+          'Completed-candle cloud position, Tenkan/Kijun, cloud ordering and Chikou must align; momentum is informational')
     levels=[cloud.get(k) for k in ('cloud_top','cloud_bottom','kijun')]
     live_aligned=numeric(spot) and all(numeric(v) for v in levels) and (
         direction=='UP' and spot>max(levels[0],levels[2]) or
@@ -149,7 +151,7 @@ def current_contract(symbol, series, market, momentum, cloud, spot, spot_updated
     check('Reference quote available',numeric(ask) and 0<ask<100,
           'Selected side needs a valid ask; this is not an executable price or an estimate of value')
     failures=[c['label'] for c in checks if not c['passed']]
-    result['reason']='Waiting: '+', '.join(failures) if failures else 'All momentum, Ichimoku and current-contract checks agree'
+    result['reason']='Waiting: '+', '.join(failures) if failures else 'Ichimoku confirms the direction; live-price and current-contract checks pass'
     if not failures:
         result.update(direction=direction,side=side.upper(),ask_cents=ask)
     return result

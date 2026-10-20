@@ -1,10 +1,16 @@
-# One current-contract call: momentum + Ichimoku
+# One current-contract call: Ichimoku-led v2
 
 This is the unified replacement for the earlier separate momentum and Ichimoku panels. The old visual style, palm logo, BTC/ETH selection, chart windows, official quotes/rules, saved history and CSV export remain. The main panel now displays one UP / DOWN / WAIT, tied to an exact official ticker and expiry. No momentum-only or parallel shadow call is issued.
 
-Model: `miri-current-confluence-v1`. This is a deterministic rule set, not a trained AI model or a calibrated win probability. Its future win rate is unknown. The filters below are conservative research choices; they have not been optimized or backtested for a profitability claim. Fewer signals do not automatically mean better returns.
+Model: `miri-current-confluence-v2`. This is a deterministic rule set, not a trained AI model or a calibrated win probability. Its future win rate is unknown. The filters below are conservative research choices; they have not been optimized or backtested for a profitability claim. Fewer signals do not automatically mean better returns.
 
 Optional server-side Telegram phone alerts use this same current-call decision and do not change the model. See [PHONE-ALERTS.md](PHONE-ALERTS.md) for private setup, freshness/deduplication rules and delivery limitations.
+
+## What changed in v2
+
+The momentum/Ichimoku agreement veto is removed. A confirmed Ichimoku direction can now pass when short-term momentum is weak, warming up or pointing the other way. The separate **Live price still aligned** guard remains: spot must still be beyond cloud/Kijun in the called direction. This is a smaller relaxation than removing both filters. It may admit additional setups, including counter-momentum ones; a higher win rate or better return is not established.
+
+All current-contract, candle-completion, freshness, target, quote, cutoff, immutable-call and phone-alert safeguards remain. The model version is new so v1 outcomes do not inflate v2 statistics. Existing saved calls are never rewritten. If the current ticker already has a v1 saved call, it is preserved and the v2 display waits for the next contract instead of issuing a replacement call or duplicate alert.
 
 ## All required checks
 
@@ -14,7 +20,7 @@ Optional server-side Telegram phone alerts use this same current-call decision a
 4. Coinbase spot is valid and fresh (45 seconds by default), without a feed error.
 5. Ichimoku has 78 consecutive completed one-minute OHLC candles, no gaps or invalid/conflicting data, no candle feed error, and the latest candle ended within 150 seconds. Unfinished/future candles never enter calculations; a two-second publication guard applies. Missing bars are not fabricated.
 6. At least the two latest completed one-minute candles are inside this contract's own interval. Older bars are allowed only as indicator history. There is no call based exclusively on pre-open candles.
-7. Directional momentum agrees with full Ichimoku confirmation. UP requires the completed close above cloud/Kijun, Tenkan above Kijun, bullish current and projected clouds, and Chikou clearing the high of the candle 26 bars back. DOWN mirrors all conditions. Flat/mixed/inside-cloud or weak momentum conditions abstain. The original momentum formula remains an input; its clipped numerical strength is not displayed as confidence.
+7. Full Ichimoku confirmation determines the direction; momentum agreement is no longer required. UP requires the completed close above cloud/Kijun, Tenkan above Kijun, bullish current and projected clouds, and Chikou clearing the high of the candle 26 bars back. DOWN mirrors all conditions. Flat, mixed or inside-cloud Ichimoku conditions abstain. Momentum remains in diagnostics and frozen evidence but neither its direction, warm-up nor strength vetoes a call. Its clipped numerical strength is not displayed as confidence.
 8. Current spot still sits beyond the cloud and Kijun in that direction; a completed bullish candle cannot authorize a call after live spot has already fallen back through those levels.
 9. Both current Coinbase spot and the completed close are on the called side of the published official target. Missing/non-numeric targets abstain. This is a **proxy alignment check**: Coinbase is not Kalshi's CF Benchmarks settlement index. The proxy can disagree with the official outcome.
 10. The called side has a valid reference ask strictly between 0 and 100 cents. This only checks quote availability, not execution, fair value, expected return or profitability. Fees and slippage are not modeled.
@@ -50,7 +56,7 @@ The tests cover independent formula references, displacement, no lookahead, bar 
 
 Review the updated PR before deploying. The full ZIP contains the complete original-style site with the unified model; it replaces the earlier separate-panel package. Keep `server.py`, `ichimoku.py`, `telegram_alerts.py`, `telegram_setup.py`, `dashboard.js`, `index.html` and `Dockerfile` together at the repository root. Docker copies all required files. Back up SQLite consistently, retain Render's existing `/data` disk, `DATA_DIR=/data`, one instance and `/health` check. Do not replace the service or reset its database. Verify the existing Render service's Auto-Deploy setting separately; this package leaves the blueprint's auto-deploy disabled.
 
-After review/merge, use Render's Manual Deploy → Deploy latest commit. Confirm `/api/state` reports `model_version=miri-current-confluence-v1`, one unified `signal`, exact `current_call` binding, WAIT when any check fails, and no new momentum-only records. Observe a new passing contract through official settlement. No production deployment is performed while preparing the PR or ZIP.
+After review/merge, use Render's Manual Deploy → Deploy latest commit. Confirm `/api/state` reports `model_version=miri-current-confluence-v2`, one unified `signal`, exact `current_call` binding, WAIT when any check fails, and no new momentum-only records. Observe a new passing contract through official settlement. No production deployment is performed while preparing the PR or ZIP.
 
 For rollback, redeploy the original version and retain the disk. The old server ignores `contract_calls`, so the new model's records remain on disk without being relabeled as original predictions.
 

@@ -233,7 +233,9 @@ def snapshot():
    # or expose a legacy/expired call as this round's current call.
    if signal['direction'] in ('UP','DOWN'):
     if not current:
-     signal.update(direction='WAIT',reason='Checks pass; waiting for collector to lock this contract')
+     previous_model=c.execute('SELECT model_version FROM contract_calls WHERE ticker=?',(market.get('ticker'),)).fetchone()
+     reason='This contract already has an earlier-model call; new rules start with the next contract' if previous_model else 'Checks pass; waiting for collector to lock this contract'
+     signal.update(direction='WAIT',reason=reason)
     elif current['direction']!=signal['direction']:
      signal.update(direction='WAIT',reason='Conditions conflict with the saved call; no second call for this contract')
    live=signal.get('ticker') and signal.get('close_ts',0)>now

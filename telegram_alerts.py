@@ -88,7 +88,7 @@ def message(symbol,call,now):
             f'Confirmed: {local(now)}\n'
             f'Contract ends: {local(call["close_ts"])}\n'
             f'Call window closes: {local(call["close_ts"]-30)}\n\n'
-            'Momentum + Ichimoku checks passed. Conditions can change; '
+            'Ichimoku trend and current-contract checks passed. Conditions can change; '
             'open MIRI and confirm the same contract still has this call. '
             'Not a guaranteed win or an order.\n'+url)
 
