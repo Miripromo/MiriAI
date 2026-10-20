@@ -129,11 +129,31 @@ class TelegramTransportTests(unittest.TestCase):
         with patch.object(ta.urllib.request,'urlopen',side_effect=TimeoutError(CONFIG['token'])):
             self.assertEqual(ta.send(CONFIG,'test')['status'],'unknown')
     def test_setup_helper_read_only_and_rejects_ambiguous_recipient(self):
-        updates=[{'message':{'date':NOW,'text':'/start','chat':{'type':'private','id':n},'from':{'id':n}}} for n in (1,2)]
-        with patch.dict(os.environ,{'TELEGRAM_BOT_TOKEN':CONFIG['token']}),patch.object(telegram_setup,'lookup',side_effect=[{'username':'test_bot'},updates]) as lookup,patch.object(telegram_setup.time,'time',return_value=NOW),patch('builtins.print') as output:
+        updates=[{'message':{'text':'/miri_setup_abcd1234','chat':{'type':'private','id':n},'from':{'id':n}}} for n in (1,2)]
+        with patch.dict(os.environ,{'TELEGRAM_BOT_TOKEN':CONFIG['token']}),patch.object(telegram_setup,'lookup',side_effect=[{'username':'test_bot'},{'url':''},updates]) as lookup,patch.object(telegram_setup.time,'monotonic',side_effect=[0,1]),patch.object(telegram_setup.secrets,'token_hex',return_value='abcd1234'),patch('builtins.print') as output:
+            self.assertEqual(telegram_setup.main(),1)
+        self.assertEqual([call.args[1] for call in lookup.call_args_list],['getMe','getWebhookInfo','getUpdates'])
+        self.assertIn('MULTIPLE_CHATS',str(output.call_args_list));self.assertNotIn(CONFIG['token'],str(output.call_args_list))
+    def test_live_setup_code_ignores_clock_and_old_start(self):
+        updates=[{'message':{'date':1,'text':'/start','chat':{'type':'private','id':1},'from':{'id':1}}},
+                 {'message':{'date':1,'text':'/miri_setup_abcd1234','chat':{'type':'private','id':2},'from':{'id':2}}}]
+        self.assertEqual(telegram_setup.matching_chats(updates,'/miri_setup_abcd1234'),{2})
+        with patch.dict(os.environ,{'TELEGRAM_BOT_TOKEN':CONFIG['token']}),patch.object(telegram_setup,'lookup',side_effect=[{'username':'test_bot'},{'url':''},updates]),patch.object(telegram_setup.time,'monotonic',side_effect=[0,1]),patch.object(telegram_setup.secrets,'token_hex',return_value='abcd1234'),patch('builtins.print') as output:
             self.assertEqual(telegram_setup.main(),0)
-        self.assertEqual([call.args[1] for call in lookup.call_args_list],['getMe','getUpdates'])
-        self.assertIn('Multiple private chats',str(output.call_args_list));self.assertNotIn(CONFIG['token'],str(output.call_args_list))
+        self.assertIn('SUCCESS',str(output.call_args_list))
+    def test_setup_diagnoses_token_conflict_and_network_without_secret(self):
+        for code in (401,409,429):
+            error=urllib.error.HTTPError('https://api.telegram.org/bot'+CONFIG['token'],code,'secret',{},BytesIO())
+            with patch.object(telegram_setup.urllib.request,'urlopen',side_effect=error):
+                with self.assertRaises(telegram_setup.SetupError) as caught:telegram_setup.lookup(CONFIG['token'],'getMe')
+            self.assertEqual(caught.exception.code,'HTTP_'+str(code));self.assertNotIn(CONFIG['token'],str(caught.exception))
+        with patch.object(telegram_setup.urllib.request,'urlopen',side_effect=urllib.error.URLError(CONFIG['token'])):
+            with self.assertRaisesRegex(telegram_setup.SetupError,'NETWORK_CONNECTION'):telegram_setup.lookup(CONFIG['token'],'getMe')
+    def test_setup_does_not_remove_webhook(self):
+        with patch.dict(os.environ,{'TELEGRAM_BOT_TOKEN':CONFIG['token']}),patch.object(telegram_setup,'lookup',side_effect=[{'username':'test_bot'},{'url':'https://private.example/secret'}]) as lookup,patch('builtins.print') as output:
+            self.assertEqual(telegram_setup.main(),1)
+        self.assertEqual([call.args[1] for call in lookup.call_args_list],['getMe','getWebhookInfo'])
+        self.assertIn('WEBHOOK_ACTIVE',str(output.call_args_list));self.assertNotIn('private.example',str(output.call_args_list))
 
 
 if __name__=='__main__':unittest.main()

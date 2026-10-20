@@ -1,7 +1,7 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-echo Send /start to your own Telegram bot, then continue here.
+echo Keep this window open and follow the live setup code it gives you.
 echo This helper reads your bot identity and private chat ID. It sends no messages.
 echo.
 if exist "%USERPROFILE%\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe" (
