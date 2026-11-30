@@ -35,3 +35,6 @@ Review the PR, back up SQLite consistently, then update the existing Render serv
 - The SQLite + in-process collector design is a prototype. Production requires monitoring, backups, stronger ingestion guarantees, request retry/backoff, rate-limit handling, and one dedicated collector. Running multiple replicas would cause duplicate polling and lock contention.
 - On network outages, data may be missing. The service never fabricates missing results.
 - If Kalshi API changes field names or market lifecycle behavior, update the adapter after consulting the current official documentation.
+
+## Research diagnostics update
+The current unified signal logic is unchanged. Completed Ichimoku analysis now also records EMA 9/21 alignment, RSI(14), ATR(14), ATR as a percentage of close, and an RSI zone in each saved call's frozen evidence. These are **research-only diagnostics** (`use_for_live_signal=false`): they do not create extra signals, filter existing calls, or represent probabilities. Use verified settled calls and a chronological walk-forward evaluation before considering any feature for live gating. The test suite covers the current unified server, indicator calculations, and Telegram alert safeguards.
