@@ -80,11 +80,37 @@ def analyze(candles, now):
     up=position=='above' and tk==cloud==projected==chikou=='bullish' and close>kijun
     down=position=='below' and tk==cloud==projected==chikou=='bearish' and close<kijun
     direction='UP' if up else 'DOWN' if down else 'WAIT'
+    # Additional features are recorded for research only. They do NOT change
+    # the live UP/DOWN/WAIT decision until a walk-forward test validates them.
+    closes=[b['close'] for b in bars]
+    changes=[closes[i]-closes[i-1] for i in range(1,len(closes))]
+    gains=[max(change,0.0) for change in changes[-14:]]
+    losses=[max(-change,0.0) for change in changes[-14:]]
+    avg_gain=sum(gains)/14
+    avg_loss=sum(losses)/14
+    rsi=100.0 if avg_loss==0 and avg_gain>0 else 50.0 if avg_gain==avg_loss==0 else 0.0 if avg_gain==0 else 100-(100/(1+avg_gain/avg_loss))
+    def ema(values,period):
+        alpha=2/(period+1)
+        value=values[0]
+        for item in values[1:]:value=alpha*item+(1-alpha)*value
+        return value
+    ema9=ema(closes[-min(len(closes),27):],9)
+    ema21=ema(closes[-min(len(closes),63):],21)
+    true_ranges=[]
+    for i in range(1,len(bars)):
+        b=bars[i];prev=bars[i-1]['close']
+        true_ranges.append(max(b['high']-b['low'],abs(b['high']-prev),abs(b['low']-prev)))
+    atr14=sum(true_ranges[-14:])/14
+    ema_alignment='bullish' if ema9>ema21 else 'bearish' if ema9<ema21 else 'flat'
     result.update(ready=True,direction=direction,tenkan=tenkan,kijun=kijun,
                   cloud_a=cloud_a,cloud_b=cloud_b,cloud_top=top,cloud_bottom=bottom,
                   projected_a=projected_a,projected_b=projected_b,close=close,
                   price_position=position,tk_alignment=tk,current_cloud=cloud,
                   projected_cloud=projected,chikou=chikou,tk_cross=cross,
+                  research_features={'ema9':ema9,'ema21':ema21,'ema_alignment':ema_alignment,
+                   'rsi14':round(rsi,2),'atr14':atr14,'atr14_pct':round(100*atr14/close,5),
+                   'rsi_zone':'overbought' if rsi>=70 else 'oversold' if rsi<=30 else 'neutral',
+                   'use_for_live_signal':False},
                   reason='All five trend checks align' if up or down else 'Mixed, flat, or inside-cloud conditions; no full confirmation')
     return result
 

@@ -40,6 +40,17 @@ class CalculationTests(unittest.TestCase):
         for kind,expected in [('down','DOWN'),('flat','WAIT')]:
             self.assertEqual(ic.analyze(ic.candles_from_response(bars(kind=kind),NOW),NOW)['direction'],expected)
 
+    def test_research_features_are_recorded_but_do_not_change_live_signal(self):
+        for kind,expected in [('up','UP'),('down','DOWN'),('flat','WAIT')]:
+            result=ic.analyze(ic.candles_from_response(bars(kind=kind),NOW),NOW)
+            features=result['research_features']
+            self.assertEqual(result['direction'],expected)
+            self.assertIn('ema9',features);self.assertIn('ema21',features)
+            self.assertGreaterEqual(features['rsi14'],0)
+            self.assertLessEqual(features['rsi14'],100)
+            self.assertGreater(features['atr14'],0)
+            self.assertFalse(features['use_for_live_signal'])
+
     def test_cross_is_separate_from_alignment_and_chikou_must_clear_range(self):
         raw=bars(kind='flat')
         for row in raw[-9:]:row[1:5]=[100,102,101,101]
