@@ -171,19 +171,22 @@ function renderResearch(){
  const modelName=data?.model_version;
  const model=researchData?.report?.models?.[modelName];
  const overall=model?.overall;
- if(!researchData||!researchConnected||!overall){
+ if(!researchData||!overall){
   setText('research-accuracy','—');setText('research-sample','Waiting for verified settlement data');
   setText('research-updated',!researchConnected?'UNAVAILABLE':researchData?'NO DATA FOR MODEL':'CONNECTING');
   return;
  }
  const renderKey=String(modelName)+'|'+String(researchData.generated_at);
- if(renderKey===researchRenderKey)return;
+ if(renderKey===researchRenderKey){
+  if(!researchConnected){setText('research-updated','STALE · LAST GOOD DATA');setText('research-insight','The latest refresh failed. Showing the last successful verified-settlement report. Live monitoring and signal logic are unaffected.');}
+  return;
+ }
  researchRenderKey=renderKey;
  const verified=Number(overall.verified||0),wins=Number(overall.wins||0),losses=Number(overall.losses||0),pending=Number(overall.pending_or_unresolved||0);
  const ready=verified>=30;
  setText('research-accuracy',ready?(overall.accuracy_pct??'—')+'%':'—');
  setText('research-sample',verified+' / 30 verified outcomes');
- setText('research-updated','UPDATED '+clock(researchData.generated_at));
+ setText('research-updated',(researchConnected?'UPDATED ':'STALE · LAST GOOD DATA · ')+clock(researchData.generated_at));
  setText('research-calls',overall.calls);setText('research-verified',verified);
  setText('research-pending',pending);setText('research-wins',wins);setText('research-losses',losses);setText('research-model',modelName||'MODEL');
  const cohorts=$('research-cohorts');
