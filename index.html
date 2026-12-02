@@ -1,351 +1,115 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0b0d0c">
-  <meta name="description" content="Miri AI market research terminal for BTC and ETH 15-minute contracts, with transparent signals and saved outcomes.">
-  <title>Miri AI — Market Desk</title>
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #0b0d0c;
-      --surface: #111513;
-      --surface-raised: #151b17;
-      --surface-soft: #0e1210;
-      --line: #28312b;
-      --line-soft: #1d2520;
-      --text: #e8eee9;
-      --muted: #8d9a91;
-      --quiet: #68756d;
-      --lime: #b9e879;
-      --lime-dim: #819e58;
-      --red: #e58b8b;
-      --amber: #d9bd79;
-      --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
-      --sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      font-family: var(--sans);
-      font-synthesis: none;
-    }
-    * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
-    body { margin: 0; background: var(--bg); color: var(--text); }
-    button, a { -webkit-tap-highlight-color: transparent; }
-    a { color: inherit; text-decoration: none; }
-    button { font: inherit; }
-    main { width: min(1480px, 100%); margin: 0 auto; padding: 0 34px 54px; }
-    .topbar {
-      min-height: 70px; display: flex; align-items: center; justify-content: space-between;
-      gap: 24px; border-bottom: 1px solid var(--line); position: relative;
-    }
-    .brand { display: inline-flex; align-items: center; gap: 10px; font-size: 20px; font-weight: 760; letter-spacing: -1.1px; white-space: nowrap; }
-    .palm-icon { width: 21px; height: 25px; color: var(--lime); }
-    .brand-mark { color: var(--lime); }
-    .nav { display: flex; align-items: center; gap: 25px; color: var(--muted); font-size: 11px; }
-    .nav a { transition: color .15s ease; }
-    .nav a:hover { color: var(--text); }
-    .top-meta { display: flex; align-items: center; gap: 15px; }
-    .eyebrow { color: var(--quiet); font-size: 9px; font-weight: 750; letter-spacing: 1.65px; text-transform: uppercase; }
-    .status { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--line); border-radius: 3px; padding: 7px 9px; color: var(--muted); font: 10px var(--mono); white-space: nowrap; }
-    .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--lime-dim); }
-    .top-link { color: var(--lime); font-size: 11px; font-weight: 650; white-space: nowrap; }
-    .intro { display: flex; align-items: end; justify-content: space-between; gap: 30px; padding: 35px 0 27px; }
-    .intro h1 { margin: 8px 0 8px; font-size: clamp(27px, 3vw, 39px); line-height: 1.08; letter-spacing: -1.8px; font-weight: 650; }
-    .intro p { max-width: 650px; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.7; }
-    .intro-note { max-width: 210px; text-align: right; color: var(--quiet); font: 10px/1.7 var(--mono); }
-    .section-head { display: flex; justify-content: space-between; align-items: end; gap: 18px; margin: 30px 0 12px; }
-    .section-head h2 { margin: 5px 0 0; font-size: 16px; font-weight: 630; letter-spacing: -.35px; }
-    .section-note { color: var(--quiet); font: 10px var(--mono); }
-    .coins { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-    .coin {
-      display: block; width: 100%; text-align: left; color: var(--text); cursor: pointer;
-      background: var(--surface); border: 1px solid var(--line); border-radius: 4px;
-      padding: 15px 17px; transition: border-color .15s ease, background .15s ease;
-    }
-    .coin:hover { border-color: #52614e; background: var(--surface-raised); }
-    .coin.active { border-color: var(--lime-dim); background: #141a14; box-shadow: inset 2px 0 0 var(--lime); }
-    .coin-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    .coin strong { font-size: 12px; font-weight: 650; }
-    .coin .number { color: var(--text); font-size: 18px; font-weight: 600; }
-    .coin .small { margin-top: 7px; }
-    .small { font-size: 10px; }
-    .muted { color: var(--muted); }
-    .quiet { color: var(--quiet); }
-    .number { font-family: var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.35px; }
-    .green { color: var(--lime) !important; }
-    .red { color: var(--red) !important; }
-    .amber { color: var(--amber); }
-    .workspace { display: grid; grid-template-columns: minmax(0, 1.72fr) minmax(330px, .9fr); gap: 10px; margin-top: 10px; align-items: stretch; }
-    .card { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 19px; }
-    .chart-card { background: #0f1311; }
-    .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    h2 { font-size: 16px; font-weight: 640; letter-spacing: -.4px; }
-    .metric { margin-top: 7px; font: 19px var(--mono); font-variant-numeric: tabular-nums; }
-    .price { margin: 11px 0 13px; font: 600 clamp(31px, 4vw, 46px)/1 var(--mono); letter-spacing: -2.4px; font-variant-numeric: tabular-nums; }
-    .tag { display: inline-flex; align-items: center; gap: 7px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 2px; color: var(--muted); font: 9px var(--mono); white-space: nowrap; }
-    .tag::before { content: ""; width: 5px; height: 5px; background: var(--lime-dim); border-radius: 50%; }
-    .chart-wrap { margin-top: 19px; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft); padding: 13px 0 10px; }
-    .chart { width: 100%; height: 220px; display: block; overflow: visible; }
-    .chart-actions { display: flex; gap: 4px; }
-    .button {
-      display: inline-flex; align-items: center; justify-content: center; gap: 7px;
-      min-height: 29px; padding: 6px 9px; border: 1px solid var(--line); border-radius: 3px;
-      background: #151b17; color: var(--muted); font-size: 10px; font-weight: 620; cursor: pointer;
-      transition: border-color .15s ease, color .15s ease, background .15s ease;
-    }
-    .button:hover { border-color: #65765c; color: var(--text); }
-    .button.active { background: #20291d; border-color: var(--lime-dim); color: var(--lime); }
-    .button.primary { background: var(--lime); color: #10150d; border-color: var(--lime); }
-    .button.primary:hover { background: #d1f69f; color: #10150d; }
-    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; }
-    .divider { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 15px; }
-    .direction { margin: 18px 0 8px; font-size: clamp(53px, 6vw, 70px); font-weight: 720; line-height: .94; letter-spacing: -4px; }
-    .progress { height: 4px; background: #2a332d; overflow: hidden; margin: 11px 0 13px; }
-    .progress div { height: 100%; background: var(--lime); }
-    #criteria { padding: 0; margin: 13px 0 0; list-style: none; }
-    #criteria li { padding: 9px 0; border-bottom: 1px solid var(--line-soft); color: #b6c1b9; font-size: 10px; line-height: 1.55; }
-    .evidence { white-space: normal; min-width: 180px; max-width: 320px; overflow-wrap: anywhere; }
-    .ticker { overflow-wrap: anywhere; font-size: 10px; line-height: 1.6; margin-top: 7px; }
-    .feed { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 10px 0; }
-    .feed .card { padding: 13px 16px; background: var(--surface-soft); }
-    .feed strong { font-size: 10px; font-weight: 650; }
-    .history { overflow: auto; max-height: 430px; margin-top: 12px; }
-    table { border-collapse: collapse; width: 100%; font-size: 10px; white-space: nowrap; }
-    td, th { padding: 12px 9px; text-align: left; border-bottom: 1px solid var(--line-soft); }
-    th { color: var(--quiet); font-size: 9px; font-weight: 650; letter-spacing: .8px; position: sticky; top: 0; background: #151b17; }
-    td { color: #c5cec7; }
-    details { margin-top: 13px; padding-top: 11px; border-top: 1px solid var(--line-soft); color: var(--muted); font-size: 10px; line-height: 1.75; }
-    summary { cursor: pointer; color: #cbd5cd; font-weight: 620; }
-    details p { line-height: 1.75; }
-    .empty { text-align: center; color: var(--muted); }
-    button:focus-visible, a:focus-visible, summary:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
-    #chart-note { min-height: 15px; }
-    .record-layout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(270px, .8fr); gap: 10px; margin-top: 10px; }
-    .record-number { margin: 15px 0 4px; font: 600 39px/1 var(--mono); letter-spacing: -2px; }
-    .record-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 13px 20px; margin-top: 19px; }
-    .stat { border-top: 1px solid var(--line-soft); padding-top: 10px; }
-    .stat .metric { margin-top: 5px; }
-    .model-name { overflow-wrap: anywhere; margin-top: 7px; font: 10px/1.5 var(--mono); }
-    .section-foot { margin-top: 10px; color: var(--quiet); font-size: 10px; line-height: 1.7; }
-    .method { margin-top: 32px; border-top: 1px solid var(--line); padding-top: 17px; }
-    .method-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
-    .method-item { border: 1px solid var(--line); background: var(--surface-soft); padding: 16px; min-height: 126px; }
-    .method-index { color: var(--lime-dim); font: 10px var(--mono); }
-    .method-item h3 { margin: 13px 0 6px; font-size: 12px; font-weight: 650; }
-    .method-item p { margin: 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
-    .product-note { display: flex; justify-content: space-between; align-items: center; gap: 20px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin-top: 28px; padding: 18px 0; }
-    .product-note h2 { margin: 5px 0; font-size: 14px; }
-    .product-note p { max-width: 700px; margin: 0; color: var(--muted); font-size: 10px; line-height: 1.7; }
-    .product-note .coming { color: var(--lime-dim); font: 9px var(--mono); letter-spacing: 1px; white-space: nowrap; }
-    footer { margin-top: 23px; padding-top: 15px; color: var(--quiet); font-size: 9px; line-height: 1.8; }
-    @media(max-width: 900px) {
-      main { padding-left: 22px; padding-right: 22px; }
-      .workspace { grid-template-columns: 1fr; }
-      .record-layout { grid-template-columns: 1fr 1fr; }
-    }
-    @media(max-width: 620px) {
-      main { padding: 0 14px 35px; }
-      .topbar { min-height: 62px; flex-wrap: wrap; gap: 9px; padding: 12px 0; }
-      .brand { font-size: 18px; }
-      .top-meta { margin-left: auto; }
-      .nav { order: 3; width: 100%; justify-content: flex-start; gap: 19px; padding-top: 8px; font-size: 10px; }
-      .intro { display: block; padding: 26px 0 19px; }
-      .intro h1 { font-size: 29px; letter-spacing: -1.3px; }
-      .intro p { font-size: 11px; }
-      .intro-note { display: none; }
-      .coins, .feed { grid-template-columns: 1fr; }
-      .coin { padding: 13px 14px; }
-      .coin .number { font-size: 16px; }
-      .card { padding: 15px; }
-      .record-layout { grid-template-columns: 1fr; }
-      .method-grid { grid-template-columns: 1fr; }
-      .method-item { min-height: 0; }
-      .product-note { align-items: flex-start; flex-direction: column; gap: 9px; }
-      .price { font-size: 34px; }
-      .chart { height: 185px; }
-      .section-head { align-items: flex-start; flex-direction: column; gap: 5px; }
-    }
-    @media(max-width: 380px) {
-      .nav { gap: 12px; }
-      .direction { font-size: 52px; }
-      .chart-actions .button { padding: 6px 7px; }
-      .grid { gap: 10px; }
-    }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#07110d">
+<title>Miri AI — Market Intelligence</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#07100c;--panel:#0c1711;--panel2:#101e16;--line:rgba(211,239,220,.09);--line2:rgba(211,239,220,.15);--text:#f2f6f1;--muted:#84958a;--soft:#b7c5ba;--lime:#c5f36b;--green:#6edb8a;--red:#ff7777;--amber:#f3c86a;--mono:"DM Mono",monospace;--sans:"DM Sans",sans-serif;--display:Manrope,sans-serif}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:radial-gradient(ellipse at 82% -10%,rgba(104,173,100,.13),transparent 34%),radial-gradient(ellipse at -12% 35%,rgba(48,113,78,.10),transparent 35%),var(--bg);color:var(--text);font-family:var(--sans);font-size:14px;min-height:100vh}body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.13;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 180 180' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.12'/%3E%3C/svg%3E");z-index:-1}
+a{color:inherit;text-decoration:none}button{font:inherit;color:inherit}.shell{max-width:1440px;margin:auto;padding:0 42px}.topbar{height:78px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between}.brand{display:flex;align-items:center;gap:12px;font-family:var(--display);font-weight:800;font-size:22px;letter-spacing:-1.2px}.brand-mark{width:35px;height:35px;border:1px solid rgba(197,243,107,.36);border-radius:11px;display:grid;place-items:center;background:linear-gradient(145deg,rgba(197,243,107,.13),rgba(197,243,107,.025));color:var(--lime)}.brand-mark svg{width:22px;height:22px}.brand .ai{color:var(--lime)}.nav{display:flex;align-items:center;gap:30px;color:#98a99c;font-size:12px;font-weight:600}.nav a{transition:color .2s}.nav a:hover{color:var(--lime)}.nav .active{color:var(--text)}.top-right{display:flex;align-items:center;gap:14px}.status-pill{display:flex;align-items:center;gap:8px;padding:8px 11px;border:1px solid var(--line);border-radius:99px;color:#a7b6aa;font:10px var(--mono);letter-spacing:.04em}.dot{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 12px rgba(110,219,138,.65)}.avatar{width:32px;height:32px;border-radius:50%;background:#1c3022;color:var(--lime);display:grid;place-items:center;font:11px var(--mono);border:1px solid rgba(197,243,107,.2)}
+.hero{padding:49px 0 27px;display:flex;align-items:flex-end;justify-content:space-between;gap:30px}.eyebrow{display:flex;align-items:center;gap:10px;color:var(--lime);font:10px var(--mono);letter-spacing:.17em;text-transform:uppercase}.eyebrow:before{content:"";width:20px;height:1px;background:var(--lime)}h1{font:700 clamp(32px,4vw,52px)/1.08 var(--display);letter-spacing:-2.7px;margin:14px 0 11px;max-width:700px}h1 em{font-style:normal;color:var(--lime)}.hero-copy{color:var(--muted);font-size:14px;line-height:1.65;max-width:560px;margin:0}.hero-aside{text-align:right;min-width:190px;padding-bottom:4px}.hero-aside .date{font:10px var(--mono);color:var(--muted);letter-spacing:.1em;text-transform:uppercase}.hero-aside .session{font:600 13px var(--display);margin-top:8px;color:#d5e1d7}
+.ticker-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:12px 0 18px}.asset-card{position:relative;overflow:hidden;background:linear-gradient(115deg,rgba(16,30,22,.96),rgba(10,21,15,.96));border:1px solid var(--line);border-radius:15px;padding:17px 20px;display:flex;align-items:center;justify-content:space-between;min-height:95px;transition:border-color .2s,transform .2s}.asset-card:after{content:"";position:absolute;width:180px;height:180px;right:-55px;top:-105px;border-radius:50%;border:1px solid rgba(197,243,107,.07);box-shadow:0 0 0 18px rgba(197,243,107,.018),0 0 0 38px rgba(197,243,107,.012)}.asset-card:hover{border-color:var(--line2);transform:translateY(-1px)}.asset-left{display:flex;align-items:center;gap:14px}.coin{width:42px;height:42px;border-radius:13px;background:#1d2b20;display:grid;place-items:center;font:700 18px var(--display);color:var(--lime);border:1px solid rgba(197,243,107,.13)}.coin.eth{color:#b9c6ff;background:#202538;border-color:rgba(185,198,255,.13)}.asset-name{font:700 14px var(--display)}.asset-symbol{color:var(--muted);font:10px var(--mono);margin-top:4px}.asset-price{text-align:right;position:relative;z-index:1}.asset-price strong{font:600 20px var(--mono);letter-spacing:-1px}.asset-price small{display:block;color:var(--muted);font:10px var(--mono);margin-top:5px}
+.section-kicker{display:flex;align-items:center;gap:9px;color:#9caf9f;font:10px var(--mono);letter-spacing:.13em;text-transform:uppercase;margin:27px 0 12px}.section-kicker span{color:var(--lime)}.section-kicker:after{content:"";height:1px;background:var(--line);flex:1;margin-left:7px}
+.workspace{display:grid;grid-template-columns:minmax(0,1.62fr) minmax(330px,.88fr);gap:15px;align-items:stretch}.panel{background:linear-gradient(145deg,rgba(15,27,20,.96),rgba(10,19,14,.97));border:1px solid var(--line);border-radius:16px;min-width:0}.panel-head{padding:18px 20px 14px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line)}.panel-title{font:700 13px var(--display);letter-spacing:-.2px}.panel-sub{color:var(--muted);font-size:10px;margin-top:4px}.micro-label{font:9px var(--mono);color:var(--muted);letter-spacing:.12em;text-transform:uppercase}.chart-panel{min-height:430px}.chart-meta{display:flex;align-items:center;gap:18px;padding:16px 20px 0}.chart-meta .value{font:600 26px var(--mono);letter-spacing:-1.5px}.chart-meta .target{font:10px var(--mono);color:var(--muted);margin-left:auto;text-align:right}.chart-tools{display:flex;align-items:center;gap:5px}.chart-tools button{border:1px solid transparent;background:transparent;color:#84958a;border-radius:7px;padding:6px 9px;font:10px var(--mono);cursor:pointer}.chart-tools button.active,.chart-tools button:hover{background:rgba(197,243,107,.09);border-color:rgba(197,243,107,.16);color:var(--lime)}.chart-wrap{height:222px;padding:12px 17px 0;position:relative}.chart-wrap svg{width:100%;height:100%;overflow:visible}.chart-grid{stroke:rgba(211,239,220,.07);stroke-width:1;stroke-dasharray:3 6}.chart-area{fill:url(#areaFill)}.chart-line{fill:none;stroke:#c5f36b;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 5px rgba(197,243,107,.25))}.chart-glow{fill:none;stroke:rgba(197,243,107,.12);stroke-width:8;stroke-linecap:round}.chart-foot{display:flex;justify-content:space-between;padding:0 20px 17px;color:#718177;font:9px var(--mono)}.chart-stats{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--line)}.chart-stat{padding:13px 18px;border-right:1px solid var(--line)}.chart-stat:last-child{border:0}.chart-stat label{display:block;color:var(--muted);font:9px var(--mono);letter-spacing:.1em;text-transform:uppercase}.chart-stat strong{display:block;font:500 13px var(--mono);margin-top:7px;color:#dce7de}
+.signal-panel{display:flex;flex-direction:column;position:relative;overflow:hidden}.signal-panel:before{content:"";position:absolute;right:-90px;top:-110px;width:230px;height:230px;border-radius:50%;background:rgba(197,243,107,.045);filter:blur(1px);pointer-events:none}.signal-panel .panel-head{position:relative}.signal-body{padding:20px;display:flex;flex-direction:column;flex:1;position:relative}.signal-status-row{display:flex;justify-content:space-between;align-items:center}.signal-status-row .micro-label{color:#9aaa9e}.signal-chip{font:10px var(--mono);padding:6px 9px;border-radius:6px;background:rgba(197,243,107,.1);color:var(--lime);border:1px solid rgba(197,243,107,.16)}.direction-wrap{padding:22px 0 19px;border-bottom:1px solid var(--line)}.direction{font:800 clamp(43px,5vw,62px)/1 var(--display);letter-spacing:-3px;color:var(--lime)}.direction-caption{color:var(--muted);font-size:11px;margin-top:8px}.signal-details{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:16px 0}.detail label{display:block;color:var(--muted);font:9px var(--mono);letter-spacing:.1em;text-transform:uppercase}.detail strong{display:block;font:500 12px var(--mono);margin-top:6px;color:#e0e9e1}.reason{padding:13px 14px;background:rgba(197,243,107,.045);border:1px solid rgba(197,243,107,.11);border-radius:10px;color:#b8c8bc;font-size:11px;line-height:1.6}.checks{margin-top:17px}.checks-top{display:flex;justify-content:space-between;color:var(--muted);font:9px var(--mono);text-transform:uppercase;letter-spacing:.09em}.checks-bar{height:4px;background:#1d2b21;border-radius:10px;margin:9px 0 12px;overflow:hidden}.checks-bar span{display:block;height:100%;width:0;background:linear-gradient(90deg,#7fae4b,var(--lime));border-radius:10px}.criteria{display:flex;flex-wrap:wrap;gap:6px}.criteria span{font:9px var(--mono);color:#829487;padding:5px 7px;border:1px solid var(--line);border-radius:5px}.signal-bottom{margin-top:auto;padding-top:18px;display:flex;justify-content:space-between;align-items:center;color:var(--muted);font:9px var(--mono)}.signal-bottom b{font-weight:400;color:#c7d6ca}
+.lower-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:15px;margin-top:15px}.table-wrap{padding:0 18px 10px;overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}th{text-align:left;color:#718177;font:9px var(--mono);letter-spacing:.1em;text-transform:uppercase;padding:13px 9px;border-bottom:1px solid var(--line)}td{padding:13px 9px;border-bottom:1px solid rgba(211,239,220,.055);font:10px var(--mono);color:#c4d1c7}tbody tr:last-child td{border-bottom:0}.empty-state{text-align:center!important;color:#728177!important;padding:28px 8px!important;font:11px var(--sans)!important}.outline-btn{border:1px solid var(--line2);border-radius:7px;background:transparent;color:#b8c7bb;padding:7px 10px;font:9px var(--mono);cursor:pointer}.outline-btn:hover{border-color:rgba(197,243,107,.4);color:var(--lime)}.performance{padding:19px 20px}.performance-head{display:flex;justify-content:space-between;align-items:flex-start}.performance-main{display:flex;align-items:baseline;gap:8px;margin:22px 0 18px}.performance-main strong{font:700 38px var(--display);letter-spacing:-2px;color:var(--lime)}.performance-main span{font:10px var(--mono);color:var(--muted)}.performance-grid{display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line);padding-top:15px;gap:8px}.perf-item label{display:block;color:var(--muted);font:9px var(--mono);text-transform:uppercase;letter-spacing:.08em}.perf-item strong{display:block;margin-top:7px;font:600 16px var(--mono)}.perf-note{color:#748479;font-size:10px;line-height:1.55;margin-top:17px}
+.bottom-strip{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;margin:15px 0 50px}.info-card{border:1px solid var(--line);border-radius:13px;padding:17px 18px;background:rgba(12,23,17,.68)}.info-num{font:10px var(--mono);color:var(--lime);letter-spacing:.12em}.info-card h3{font:700 12px var(--display);margin:11px 0 6px}.info-card p{font-size:10px;line-height:1.6;color:var(--muted);margin:0}.footer{border-top:1px solid var(--line);padding:19px 0 26px;display:flex;align-items:center;justify-content:space-between;color:#66766b;font:9px var(--mono);letter-spacing:.04em}.footer-brand{color:#b8c6bb;font:700 12px var(--display)}.footer-brand span{color:var(--lime)}.footer-right{display:flex;gap:18px}
+@media(max-width:900px){.shell{padding:0 22px}.workspace{grid-template-columns:1fr}.signal-panel{min-height:unset}.lower-grid{grid-template-columns:1fr}.hero{padding-top:38px}.nav{gap:17px}}
+@media(max-width:600px){.shell{padding:0 15px}.topbar{height:65px}.nav{display:none}.status-pill{font-size:9px}.hero{display:block;padding:35px 0 20px}h1{font-size:36px;letter-spacing:-1.8px}.hero-aside{text-align:left;margin-top:18px}.ticker-row{gap:8px}.asset-card{padding:13px 12px;min-height:84px}.coin{width:34px;height:34px}.asset-name{font-size:12px}.asset-price strong{font-size:15px}.asset-price small{font-size:8px}.panel-head{padding:15px}.chart-meta{padding:14px 15px 0}.chart-meta .value{font-size:21px}.chart-wrap{height:190px;padding:12px 10px 0}.chart-stat{padding:11px 10px}.chart-stat label{font-size:8px}.chart-stat strong{font-size:11px}.signal-body{padding:16px}.direction{font-size:52px}.lower-grid{gap:10px}.performance{padding:16px}.performance-grid{grid-template-columns:repeat(2,1fr);row-gap:15px}.bottom-strip{grid-template-columns:1fr;gap:9px;margin-bottom:32px}.footer{align-items:flex-start;gap:12px;flex-direction:column}.footer-right{gap:12px}.section-kicker{margin-top:21px}}
+</style>
 </head>
 <body>
-<main>
-  <header class="topbar">
-    <a class="brand" href="#" aria-label="Miri AI home">
-      <svg class="palm-icon" viewBox="0 0 28 32" fill="none" aria-hidden="true" focusable="false">
-        <path d="M12 29c3-6 4-12 3-19M15 10C10 4 5 5 2 10c5-2 9-2 13 0Zm0 0C17 3 22 3 26 7c-5-1-8 0-11 3Zm0 0C10 9 6 12 6 17c3-4 6-6 9-7Zm0 0c5-1 9 2 10 7-4-4-7-6-10-7Zm0 0c-3-5-2-8 0-9 2 3 2 6 0 9Z" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+<div class="shell">
+<header class="topbar">
+  <a class="brand" href="#" aria-label="Miri AI home">
+    <span class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V10"/><path d="M12 12C7 12 5 9 4 5c4 0 8 1 8 7Z"/><path d="M12 14c0-5 3-8 8-9 0 5-2 9-8 9Z"/><path d="M8 20h8"/></svg></span>
+    <span>miri<span class="ai">ai.</span></span>
+  </a>
+  <nav class="nav"><a class="active" href="#markets">Markets</a><a href="#signal">Intelligence</a><a href="#track-record">Track record</a><a href="#how-it-works">How it works</a></nav>
+  <div class="top-right"><div class="status-pill"><i class="dot"></i> SYSTEM ONLINE</div><div class="avatar">M</div></div>
+</header>
+
+<section class="hero">
+  <div>
+    <div class="eyebrow">Market intelligence, in real time</div>
+    <h1>See the move.<br><em>Understand the market.</em></h1>
+    <p class="hero-copy">A focused research desk for short-term crypto markets. Miri tracks momentum, structure and contract pricing to help you make a more informed call.</p>
+  </div>
+  <div class="hero-aside"><div class="date">YOUR MARKET DESK</div><div class="session">BTC · ETH / 15-minute research</div></div>
+</section>
+
+<div class="ticker-row" id="markets">
+  <div class="asset-card"><div class="asset-left"><div class="coin">₿</div><div><div class="asset-name">Bitcoin</div><div class="asset-symbol">BTC / USD</div></div></div><div class="asset-price"><strong id="btcp">—</strong><small>LIVE SPOT REFERENCE</small></div></div>
+  <div class="asset-card"><div class="asset-left"><div class="coin eth">Ξ</div><div><div class="asset-name">Ethereum</div><div class="asset-symbol">ETH / USD</div></div></div><div class="asset-price"><strong id="ethp">—</strong><small>LIVE SPOT REFERENCE</small></div></div>
+</div>
+
+<div class="section-kicker"><span>01</span> Market overview</div>
+<main class="workspace">
+  <section class="panel chart-panel">
+    <div class="panel-head"><div><div class="panel-title">Contract monitor</div><div class="panel-sub" id="market">BTC · 15-minute market window</div></div><div class="chart-tools"><button class="active" data-window="60">1M</button><button data-window="900">15M</button><button data-window="3600">1H</button></div></div>
+    <div class="chart-meta"><div><div class="micro-label" id="round">CURRENT ROUND</div><div class="value" id="spot">—</div></div><div class="target"><div class="micro-label">REFERENCE / TARGET</div><div id="target">—</div></div></div>
+    <div class="chart-wrap">
+      <svg viewBox="0 0 760 220" preserveAspectRatio="none" role="img" aria-label="Market price chart">
+        <defs><linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#c5f36b" stop-opacity=".18"/><stop offset="100%" stop-color="#c5f36b" stop-opacity="0"/></linearGradient></defs>
+        <path class="chart-grid" d="M0 28H760M0 78H760M0 128H760M0 178H760"/>
+        <path class="chart-area" d="M0 154 C38 145 52 161 83 139 S130 120 160 130 S210 104 245 115 S290 91 326 108 S370 83 408 97 S452 68 490 83 S532 60 570 77 S616 45 650 64 S705 39 760 45 V220 H0Z"/>
+        <path class="chart-glow" d="M0 154 C38 145 52 161 83 139 S130 120 160 130 S210 104 245 115 S290 91 326 108 S370 83 408 97 S452 68 490 83 S532 60 570 77 S616 45 650 64 S705 39 760 45"/>
+        <path id="line" class="chart-line" d="M0 154 C38 145 52 161 83 139 S130 120 160 130 S210 104 245 115 S290 91 326 108 S370 83 408 97 S452 68 490 83 S532 60 570 77 S616 45 650 64 S705 39 760 45"/>
       </svg>
-      miri<span class="brand-mark">ai.</span>
-    </a>
-    <nav class="nav" aria-label="Main navigation">
-      <a href="#dashboard">Market desk</a>
-      <a href="#track-record">Performance</a>
-      <a href="#methodology">Methodology</a>
-    </nav>
-    <div class="top-meta">
-      <span class="status" id="status" role="status">Connecting…</span>
-      <a class="top-link" href="#dashboard">Open desk ↗</a>
     </div>
-  </header>
-
-  <section class="intro">
-    <div>
-      <div class="eyebrow">MIRI PICKS / MARKET RESEARCH TERMINAL</div>
-      <h1>Market desk<span class="green">.</span></h1>
-      <p>BTC and ETH 15-minute contract research. Live market references, one rules-based call, and a saved record — with WAIT when the required evidence is not there.</p>
-    </div>
-    <div class="intro-note">RESEARCH MODE<br>NO ORDERS ARE PLACED<br>SPOT DATA ≠ SETTLEMENT INDEX</div>
+    <div class="chart-foot"><span id="chart-note">Market data visualization · not an execution chart</span><span id="countdown">--:--</span></div>
+    <div class="chart-stats"><div class="chart-stat"><label>Market</label><strong id="kticker">BTC / USD</strong></div><div class="chart-stat"><label>YES ask</label><strong id="yesask">—</strong></div><div class="chart-stat"><label>NO ask</label><strong id="noask">—</strong></div></div>
   </section>
 
-  <section id="dashboard" aria-label="Live market dashboard">
-    <div class="section-head">
-      <div><div class="eyebrow">01 / MARKET SELECTION</div><h2>Watchlist</h2></div>
-      <span class="section-note">COINBASE SPOT · USD</span>
-    </div>
-    <div class="coins">
-      <button class="coin active" data-sym="BTC" aria-pressed="true">
-        <div class="coin-top"><strong>₿ &nbsp; Bitcoin <span class="muted">/ BTC</span></strong><span class="number" id="btcp">—</span></div>
-        <div class="small muted">Coinbase spot reference</div>
-      </button>
-      <button class="coin" data-sym="ETH" aria-pressed="false">
-        <div class="coin-top"><strong>◆ &nbsp; Ethereum <span class="muted">/ ETH</span></strong><span class="number" id="ethp">—</span></div>
-        <div class="small muted">Coinbase spot reference</div>
-      </button>
-    </div>
-
-    <div class="section-head">
-      <div><div class="eyebrow">02 / ACTIVE CONTRACT</div><h2 id="market">BTC 15 min</h2></div>
-      <span class="tag" id="round">Waiting for Kalshi</span>
-    </div>
-
-    <div class="workspace">
-      <section class="card chart-card">
-        <div class="row">
-          <div><div class="eyebrow">COINBASE SPOT</div><div class="price number" id="spot">—</div></div>
-          <div style="text-align:right"><div class="eyebrow">TIME TO CLOSE</div><div id="countdown" class="metric">—</div></div>
-        </div>
-        <div class="row">
-          <span class="small muted">Official Kalshi target</span>
-          <strong class="number" id="target">—</strong>
-        </div>
-        <div class="chart-wrap">
-          <div class="row">
-            <span class="eyebrow">RECENT PRICE SAMPLES</span>
-            <span class="small muted" id="sample-count">0 samples</span>
-          </div>
-          <div id="chart-note" class="small muted" style="margin-top:9px">Collecting live samples…</div>
-          <svg class="chart" viewBox="0 0 660 230" role="img" aria-label="Coinbase sampled price chart">
-            <line x1="0" y1="57" x2="660" y2="57" stroke="#28312b" stroke-dasharray="2 7"/>
-            <line x1="0" y1="115" x2="660" y2="115" stroke="#28312b" stroke-dasharray="2 7"/>
-            <line x1="0" y1="173" x2="660" y2="173" stroke="#28312b" stroke-dasharray="2 7"/>
-            <path id="line" fill="none" stroke="#b9e879" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
-          </svg>
-          <div class="row">
-            <span class="small quiet">WINDOW</span>
-            <div class="chart-actions">
-              <button class="button" data-window="60">1m</button>
-              <button class="button active" data-window="900">15m</button>
-              <button class="button" data-window="3600">1h</button>
-            </div>
-          </div>
-        </div>
-        <div class="grid" style="padding-top:15px">
-          <div><div class="eyebrow">YES ASK · EX FEES</div><div class="metric green" id="yesask">—</div></div>
-          <div><div class="eyebrow">NO ASK · EX FEES</div><div class="metric red" id="noask">—</div></div>
-        </div>
-        <div class="ticker muted" id="kticker">Searching for an active contract…</div>
-        <p class="small muted" id="kerror"></p>
-        <details><summary>Market rules and source</summary><p id="rules">Waiting for market metadata.</p><p id="rules-secondary"></p><a id="market-link" href="https://kalshi.com" target="_blank" rel="noopener noreferrer" class="green">Open market on Kalshi ↗</a></details>
-      </section>
-
-      <aside class="card" aria-labelledby="call-title">
-        <div class="row"><span class="eyebrow">03 / MIRI MODEL OUTPUT</span><span class="tag" id="signal-status">Checking…</span></div>
-        <h2 id="call-title" style="margin:20px 0 0">Current contract call</h2>
-        <div class="direction muted" id="direction" role="status" aria-live="polite">WAIT</div>
-        <div class="ticker number" id="call-ticker">No active contract</div>
-        <p class="small muted" id="call-expiry"></p>
-        <p class="small muted" id="call-recorded"></p>
-        <p class="small muted" id="reason">Waiting for current-contract data.</p>
-        <div class="divider">
-          <div class="row"><span class="small muted">Required checks passed</span><strong class="number" id="checks-count">—</strong></div>
-          <div class="progress"><div id="checks-bar" style="width:0%"></div></div>
-          <p class="small muted">Checks passed are not a win probability. This model has no established win rate. WAIT means there is no current call to act on.</p>
-        </div>
-        <ul id="criteria" class="small"></ul>
-        <div class="row small divider"><span class="muted">Recording cutoff</span><span class="number" id="cutoff">—</span></div>
-        <details><summary>Telegram phone alerts</summary><p id="phone-status">Checking alert setup…</p><p>Alerts cover BTC and ETH and work without this page open while the server runs. Reopen the dashboard and verify the exact contract and current call before acting. Notifications may be delayed. No order is placed.</p></details>
-        <details><summary>Model inputs and safeguards</summary><p id="inputs"></p><p>Ichimoku uses completed one-minute OHLC candles: Tenkan 9, Kijun 26, Span B 52, and a 26-bar displacement. Price, Tenkan/Kijun, the current and projected cloud, and Chikou must all agree with momentum. Live spot must still align with the cloud, Kijun, and the published contract target.</p><p>At least two completed candles must come from this contract. No call is issued for an upcoming or expired contract, within 30 seconds of close, with stale feeds, or when any required check fails. The first passing call is fixed to the exact ticker. If conditions fail later, the display returns to WAIT without rewriting history or issuing a reversal.</p><p>Coinbase is a proxy; Kalshi settles using its official rules and CF Benchmarks index. One-minute settings and these filters are research choices, not optimized parameters or proof of profit.</p></details>
-      </aside>
-    </div>
-
-    <div class="feed">
-      <div class="card">
-        <div class="row"><strong>Coinbase spot feed</strong><span class="small" id="spot-health">Waiting</span></div>
-        <div class="small muted" id="spot-age" style="margin-top:7px">No sample yet</div>
-      </div>
-      <div class="card">
-        <div class="row"><strong>Kalshi market feed</strong><span class="small" id="market-health">Waiting</span></div>
-        <div class="small muted" id="market-age" style="margin-top:7px">No quote yet</div>
-      </div>
-    </div>
-
-    <div class="section-head">
-      <div><div class="eyebrow">04 / AUDIT TRAIL</div><h2>Saved calls</h2></div>
-      <button class="button" id="export">Export CSV ↓</button>
-    </div>
-    <div class="record-layout">
-      <section class="card">
-        <div class="row"><span class="small muted">CALL HISTORY</span><span class="small quiet">LOCAL TIME</span></div>
-        <p class="small muted">Combined-model calls and older saved models are labeled in this history. Only the combined model counts in the track record. Times use your browser’s local timezone.</p>
-        <div class="history"><table><thead><tr><th>ROUND ENDS</th><th>RECORDED</th><th>CALL</th><th>MODEL / EVIDENCE</th><th>RESULT</th></tr></thead><tbody id="calls"></tbody></table></div>
-      </section>
-      <section class="card" id="track-record">
-        <div class="eyebrow">MODEL PERFORMANCE</div>
-        <h2 style="margin:8px 0 0">Verified outcomes</h2>
-        <div class="record-number number" id="accuracy">—</div>
-        <div class="small muted" id="scored">No finalized calls yet</div>
-        <div class="record-stats">
-          <div class="stat"><div class="eyebrow">CORRECT</div><div class="metric green" id="wins">0</div></div>
-          <div class="stat"><div class="eyebrow">INCORRECT</div><div class="metric red" id="losses">0</div></div>
-          <div class="stat"><div class="eyebrow">PENDING</div><div class="metric" id="pending">0</div></div>
-          <div class="stat"><div class="eyebrow">MODEL ID</div><div class="model-name" id="model-name">miri-current-confluence-v1</div></div>
-        </div>
-        <p class="section-foot">All-time totals for this asset and model on this server. A small sample does not establish a forecasting edge.</p>
-      </section>
+  <section class="panel signal-panel" id="signal">
+    <div class="panel-head"><div><div class="panel-title">Miri intelligence</div><div class="panel-sub">Research output · current market</div></div><span class="signal-chip" id="signal-status">ANALYZING</span></div>
+    <div class="signal-body">
+      <div class="signal-status-row"><span class="micro-label">CURRENT DIRECTION</span><span class="micro-label" id="call-ticker">BTC / USD</span></div>
+      <div class="direction-wrap"><div class="direction" id="direction">WAIT</div><div class="direction-caption" id="call-expiry">Waiting for sufficient market confirmation</div></div>
+      <div class="signal-details"><div class="detail"><label>Signal recorded</label><strong id="call-recorded">—</strong></div><div class="detail"><label>Time remaining</label><strong id="cutoff">—</strong></div></div>
+      <div class="reason" id="reason">Miri is evaluating available market inputs. A signal is shown only when the configured research checks support a direction.</div>
+      <div class="checks"><div class="checks-top"><span>Research checks</span><span id="checks-count">—</span></div><div class="checks-bar"><span id="checks-bar"></span></div><div class="criteria" id="criteria"><span>Momentum</span><span>Trend structure</span><span>Contract pricing</span></div></div>
+      <div class="signal-bottom"><span id="phone-status">DATA CONNECTION · CHECKING</span><b id="inputs">INPUTS —</b></div>
     </div>
   </section>
-
-  <section id="methodology" class="method">
-    <div class="section-head" style="margin-top:0">
-      <div><div class="eyebrow">05 / METHOD</div><h2>What the model checks</h2></div>
-      <span class="section-note">RULES-BASED · NOT AUTONOMOUS EXECUTION</span>
-    </div>
-    <div class="method-grid">
-      <article class="method-item"><div class="method-index">01 — INPUTS</div><h3>Market data</h3><p>Coinbase spot samples and active Kalshi contract metadata are monitored separately. Spot is a reference, not the official settlement index.</p></article>
-      <article class="method-item"><div class="method-index">02 — CONDITIONS</div><h3>Momentum and Ichimoku</h3><p>Completed-candle Ichimoku conditions are combined with momentum and contract-alignment checks before a call can be recorded.</p></article>
-      <article class="method-item"><div class="method-index">03 — RECORD</div><h3>Visible outcomes</h3><p>Saved calls and finalized results remain inspectable. The record is presented with its sample size, not as a promise of future performance.</p></article>
-    </div>
-  </section>
-
-  <section class="product-note" aria-label="Miri Pro information">
-    <div>
-      <div class="eyebrow">PRODUCT STATUS</div>
-      <h2>Miri Pro</h2>
-      <p>Account access and subscription billing are not enabled yet. Current priority: reliable market data, transparent records, and a clear research experience.</p>
-    </div>
-    <div class="coming">EARLY ACCESS · IN DEVELOPMENT</div>
-  </section>
-
-  <footer>
-    MIRI AI · Independent market research. Coinbase spot is a chart proxy, not the CF Benchmarks settlement index. Kalshi quotes are reference asks and may change; fees excluded. Collection continues while the server runs. Missing or stale inputs pause new calls. Informational use only. This is not investment advice and no order is placed.<br>
-    <span id="connection">Connecting to the collector…</span>
-  </footer>
 </main>
+
+<div class="section-kicker"><span>02</span> Performance & history</div>
+<section class="lower-grid" id="track-record">
+  <div class="panel">
+    <div class="panel-head"><div><div class="panel-title">Recent research calls</div><div class="panel-sub">Historical signals recorded by Miri</div></div><button class="outline-btn" id="export">EXPORT CSV ↗</button></div>
+    <div class="table-wrap"><table><thead><tr><th>Asset</th><th>Direction</th><th>Entry</th><th>Outcome</th><th>Time</th></tr></thead><tbody id="calls"><tr><td colspan="5" class="empty-state">Your recorded calls will appear here.</td></tr></tbody></table></div>
+  </div>
+  <div class="panel performance">
+    <div class="performance-head"><div><div class="panel-title">Model track record</div><div class="panel-sub">Measured from resolved calls only</div></div><span class="micro-label" id="model-name">MIRI MODEL</span></div>
+    <div class="performance-main"><strong id="accuracy">—</strong><span>accuracy</span></div>
+    <div class="performance-grid">
+      <div class="perf-item"><label>Scored</label><strong id="scored">—</strong></div>
+      <div class="perf-item"><label>Wins</label><strong id="wins">—</strong></div>
+      <div class="perf-item"><label>Losses</label><strong id="losses">—</strong></div>
+      <div class="perf-item"><label>Pending</label><strong id="pending">—</strong></div>
+    </div>
+    <p class="perf-note">Performance is calculated from resolved historical calls. A small sample may not be representative of future results. Miri does not guarantee outcomes.</p>
+  </div>
+</section>
+
+<div class="section-kicker" id="how-it-works"><span>03</span> The Miri method</div>
+<section class="bottom-strip">
+  <article class="info-card"><div class="info-num">01 / OBSERVE</div><h3>Read the market structure</h3><p>Price movement and trend context are monitored to understand whether momentum is strengthening or fading.</p></article>
+  <article class="info-card"><div class="info-num">02 / VALIDATE</div><h3>Check the conditions</h3><p>Multiple research inputs are assessed before a directional view is presented. More checks do not mean a guaranteed win.</p></article>
+  <article class="info-card"><div class="info-num">03 / DECIDE</div><h3>You stay in control</h3><p>Miri provides research, not trade execution. Review the market and place any contract manually through your chosen platform.</p></article>
+</section>
+
+<footer class="footer"><div><span class="footer-brand">miri<span>ai.</span></span> &nbsp; <span id="connection">MARKET RESEARCH TERMINAL</span></div><div class="footer-right"><span>NOT FINANCIAL ADVICE</span><span>NO ORDERS PLACED</span><span>© MIRI AI</span></div></footer>
+</div>
+
+<div id="kerror" hidden></div>
+<div id="spot-health" hidden></div><div id="spot-age" hidden></div><div id="market-health" hidden></div><div id="market-age" hidden></div>
 <script src="/dashboard.js"></script>
 </body>
 </html>
