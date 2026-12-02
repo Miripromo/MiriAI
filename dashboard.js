@@ -173,7 +173,7 @@ function renderResearch(){
  const overall=model?.overall;
  if(!researchData||!researchConnected||!overall){
   setText('research-accuracy','—');setText('research-sample','Waiting for verified settlement data');
-  setText('research-updated',researchConnected?'COLLECTING':'CONNECTING');
+  setText('research-updated',!researchConnected?'UNAVAILABLE':researchData?'NO DATA FOR MODEL':'CONNECTING');
   return;
  }
  const renderKey=String(modelName)+'|'+String(researchData.generated_at);
@@ -185,7 +185,7 @@ function renderResearch(){
  setText('research-sample',verified+' / 30 verified outcomes');
  setText('research-updated','UPDATED '+clock(researchData.generated_at));
  setText('research-calls',overall.calls);setText('research-verified',verified);
- setText('research-pending',pending);setText('research-model',modelName||'MODEL');
+ setText('research-pending',pending);setText('research-wins',wins);setText('research-losses',losses);setText('research-model',modelName||'MODEL');
  const cohorts=$('research-cohorts');
  if(cohorts){
   cohorts.replaceChildren();
