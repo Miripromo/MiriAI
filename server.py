@@ -62,7 +62,8 @@ def collect_ichimoku(symbol):
   received=int(time.time())
   candles=ichimoku.candles_from_response(raw,attempted)
   state={**ichimoku.analyze(candles,received),'attempted_at':attempted,
-   'retrieved_at':received,'error':None,'source':'Coinbase Exchange completed 1m candles'}
+   'retrieved_at':received,'error':None,'source':'Coinbase Exchange completed 1m candles',
+   '_candles':candles}
  except Exception as e:
   state={**previous,'attempted_at':attempted,'error':str(e)}
   log.warning('Ichimoku candles %s: %s',symbol,e)
@@ -77,7 +78,7 @@ def ichimoku_collector():
   time.sleep(60-time.time()%60+3)
 
 def evaluate(symbol,state,cloud,now):
- return ichimoku.current_contract(symbol,SERIES[symbol],state.get('market'),
+ return ichimoku.current_contract(symbol,cloud.get('_candles',[]),state.get('market'),
   state.get('momentum',{}),cloud,state.get('price'),state.get('price_updated'),now,
   state.get('error'),state.get('market_error'),FRESH)
 
@@ -193,7 +194,8 @@ def collect_symbol(symbol):
  signal=evaluate(symbol,state,cloud,now)
  if signal['direction'] in ('UP','DOWN'):
   market=state['market']
-  evidence=json.dumps({'market':market,'momentum':state['momentum'],'ichimoku':cloud,
+  evidence_cloud={k:v for k,v in cloud.items() if k != '_candles'}
+  evidence=json.dumps({'market':market,'momentum':state['momentum'],'ichimoku':evidence_cloud,
    'checks':signal['checks'],'recorded_at':now},allow_nan=False)
   with db() as c:
    c.execute('''INSERT OR IGNORE INTO contract_calls
@@ -245,10 +247,11 @@ def snapshot():
     SUM(CASE WHEN status='verified' THEN 1 ELSE 0 END) AS verified,
     SUM(CASE WHEN status='verified' AND direction=result THEN 1 ELSE 0 END) AS wins
     FROM contract_calls WHERE symbol=? GROUP BY model_version''',(sym,)).fetchall()
+   public_cloud={k:v for k,v in cloud.items() if k != '_candles'}
    payload['symbols'][sym]={**state,'signal':signal,'current_call':current,
     'history':[dict(r) for r in history],'calls':[dict(r) for r in calls],
     'legacy_calls':[dict(r) for r in legacy],'stats':[dict(r) for r in stats],
-    'ichimoku':cloud}
+    'ichimoku':public_cloud}
  payload['phone_alerts']=telegram_alerts.public_status(db)
  return payload
 
