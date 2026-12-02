@@ -29,10 +29,27 @@ function chart(x){
  const count=all.length;setText('sample-count',count+' live samples');
  const line=$('line'),area=$('area'),glow=$('glow'),dot=$('chart-dot');if(!line)return;
  if(count<2){line.setAttribute('d','');area?.setAttribute('d','');glow?.setAttribute('d','');dot?.setAttribute('visibility','hidden');setText('chart-note','Connecting to live market feed…');return}
- const min=Math.min(...all.map(v=>v.price)),max=Math.max(...all.map(v=>v.price));
+ const rawTarget=Number(selectedData().market?.target);
+ const hasTarget=Number.isFinite(rawTarget)&&rawTarget>0;
+ const min=Math.min(...all.map(v=>v.price),...(hasTarget?[rawTarget]:[])),max=Math.max(...all.map(v=>v.price),...(hasTarget?[rawTarget]:[]));
  const pad=Math.max((max-min)*.12,max*.00008,0.01),lo=min-pad,hi=max+pad,range=hi-lo;
  const first=all[0].ts,last=all.at(-1).ts,span=Math.max(1,last-first);
- const pts=all.map(v=>({x:10+(v.ts-first)*740/span,y:202-180*(v.price-lo)/range}));
+ const yFor=price=>202-180*(price-lo)/range;
+ const pts=all.map(v=>({x:10+(v.ts-first)*740/span,y:yFor(v.price)}));
+ const targetLine=$('target-line'),targetLabel=$('target-label');
+ if(targetLine&&targetLabel&&hasTarget){
+  const ty=yFor(rawTarget);
+  targetLine.setAttribute('d','M 10 '+ty.toFixed(2)+' H 750');
+  targetLine.setAttribute('visibility','visible');
+  targetLabel.setAttribute('x','748');targetLabel.setAttribute('y',Math.max(12,Math.min(198,ty-6)).toFixed(2));
+  targetLabel.textContent='TARGET '+money(rawTarget);
+ }else{targetLine?.setAttribute('visibility','hidden');targetLabel?.setAttribute('visibility','hidden')}
+ if(targetLabel&&hasTarget)targetLabel.setAttribute('visibility','visible');
+ const aboveTarget=hasTarget?all.at(-1).price>=rawTarget:true;
+ const trendColor=aboveTarget?'#6edb8a':'#ff7777';
+ line.style.stroke=trendColor;glow&&(glow.style.stroke=aboveTarget?'rgba(110,219,138,.18)':'rgba(255,119,119,.18)');
+ dot?.setAttribute('fill',trendColor);
+ area?.style.setProperty('fill',aboveTarget?'rgba(110,219,138,.12)':'rgba(255,119,119,.12)');
  let path='M '+pts[0].x.toFixed(2)+' '+pts[0].y.toFixed(2);
  for(let i=0;i<pts.length-1;i++){
   const p0=pts[Math.max(0,i-1)],p1=pts[i],p2=pts[i+1],p3=pts[Math.min(pts.length-1,i+2)];
@@ -44,7 +61,7 @@ function chart(x){
  area?.setAttribute('d',path+' L '+pts.at(-1).x.toFixed(2)+' 220 L '+pts[0].x.toFixed(2)+' 220 Z');
  if(dot){dot.setAttribute('cx',pts.at(-1).x);dot.setAttribute('cy',pts.at(-1).y);dot.setAttribute('visibility','visible')}
  const source=liveFresh(selected)?'COINBASE LIVE TICKS':'BACKEND FALLBACK · LIVE SOCKET '+(socketReady?'WAITING':'RECONNECTING');
- setText('chart-note',source+' · '+money(min)+' — '+money(max));
+ setText('chart-note',source+' · '+(hasTarget?(aboveTarget?'ABOVE CONTRACT TARGET':'BELOW CONTRACT TARGET')+' · ':'')+money(min)+' — '+money(max));
 }
 function render(){
  if(!data)return;
