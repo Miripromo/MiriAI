@@ -1,86 +1,92 @@
 'use strict';
-const requestedAsset=new URLSearchParams(location.search).get('asset');
-let selected=['BTC','ETH'].includes(requestedAsset)?requestedAsset:'BTC',data=null,windowSeconds=900,lastResponse=0,connectionOK=false;
 const $=id=>document.getElementById(id);
-const money=n=>typeof n==='number'&&Number.isFinite(n)?n.toLocaleString('en-US',{style:'currency',currency:'USD'}):'—';
-const time=t=>t?new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
-const date=t=>t?new Date(t*1000).toLocaleString():'—';
-const fmt=n=>String(Math.floor(Math.max(0,n)/60)).padStart(2,'0')+':'+String(Math.floor(Math.max(0,n)%60)).padStart(2,'0');
-function now(){return data?data.now+Math.floor((Date.now()-lastResponse)/1000):Math.floor(Date.now()/1000);}
-function recent(t,n,limit){return typeof t==='number'&&n-t>=0&&n-t<=limit;}
-function active(m,n){return m&&m.open_ts<=n&&n<m.close_ts&&['active','open'].includes(m.status)&&!m.result;}
-
-function timer(){
- if(!data)return;
- const x=data.symbols[selected]||{},m=x.market,s=x.signal||{},c=x.current_call,i=x.ichimoku||{},n=now();
- const connected=connectionOK&&Date.now()-lastResponse<30000,live=active(m,n);
- const spotFresh=connected&&!x.error&&recent(x.price_updated,n,data.fresh_seconds);
- const marketFresh=connected&&!x.market_error&&live&&recent(m?.updated_at,n,data.fresh_seconds);
- const candleFresh=connected&&i.ready&&!i.error&&recent(i.bar_end,n,150);
- $('countdown').textContent=live?fmt(m.close_ts-n):'—';
- $('cutoff').textContent=live?(n>=m.close_ts-30?'CLOSED':fmt(m.close_ts-30-n)):'—';
- $('status').textContent=!connected?'Connection lost':spotFresh&&marketFresh&&candleFresh?'● Feeds current':'● Check feeds';
- $('status').className='tag '+(spotFresh&&marketFresh&&candleFresh?'green':'red');
- $('spot-health').textContent=spotFresh?'● Current':'Stale / unavailable';$('spot-health').className='small '+(spotFresh?'green':'red');
- $('market-health').textContent=marketFresh?'● Current':'Stale / unavailable';$('market-health').className='small '+(marketFresh?'green':'red');
- $('spot-age').textContent='Last spot '+time(x.price_updated)+(x.price_updated?' · '+Math.max(0,n-x.price_updated)+'s ago':'')+(x.error?' · '+x.error:'');
- $('market-age').textContent='Last quote '+time(m?.updated_at)+(x.market_error?' · '+x.market_error:'');
- const valid=spotFresh&&marketFresh&&candleFresh&&n<m.close_ts-30&&s.ticker===m.ticker&&s.close_ts===m.close_ts&&c?.ticker===m.ticker&&c.close_ts===m.close_ts&&c.model_version===data.model_version&&c.direction===s.direction;
- const direction=valid&&['UP','DOWN'].includes(s.direction)?s.direction:'WAIT';
- $('direction').textContent=direction;$('direction').className='direction '+(direction==='UP'?'green':direction==='DOWN'?'red':'muted');
- $('signal-status').textContent=direction==='WAIT'?'No current call':direction==='UP'?'YES / UP':'NO / DOWN';
- $('call-ticker').textContent=live?m.ticker:'No active contract';
- $('call-expiry').textContent=live?'This contract only · ends '+date(m.close_ts):'Waiting for official current-contract discovery.';
- $('call-recorded').textContent=c&&live&&c.ticker===m.ticker?'One forecast saved '+time(c.created)+'. Conditions are rechecked; history stays fixed.':'';
- $('reason').textContent=!connected?'Collector connection lost; no current call.':!live?'No active current contract.':!spotFresh?'Spot feed stale or unavailable.':!marketFresh?'Current contract lookup stale or unavailable.':!candleFresh?'Completed Ichimoku candles stale or unavailable.':n>=m.close_ts-30?'Recording window closed; no current call.':s.reason||'Waiting for checks.';
- if(!spotFresh||!marketFresh||!candleFresh||!live||n>=m.close_ts-30){$('checks-count').textContent='Recheck required';$('checks-bar').style.width='0%';$('criteria').querySelectorAll('li').forEach(item=>item.className='muted');}
- else if(direction==='WAIT'&&['UP','DOWN'].includes(s.direction)){$('reason').textContent='Waiting for a matching saved call for this current contract.';}
- if(!live){$('round').textContent='No active contract';$('target').textContent='—';$('yesask').textContent='—';$('noask').textContent='—';$('kticker').textContent='Waiting for the next official active contract';}
+const money=n=>typeof n==='number'&&Number.isFinite(n)?n.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}):'—';
+const stamp=t=>t?new Date(t*1000).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
+const clock=t=>t?new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
+const duration=n=>{n=Math.max(0,Math.floor(n||0));return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')};
+let selected=new URLSearchParams(location.search).get('asset');
+if(!['BTC','ETH'].includes(selected))selected='BTC';
+let data=null,lastResponse=0,connected=false,windowSeconds=900,pollTimer=null;
+function now(){return data?data.now+Math.floor((Date.now()-lastResponse)/1000):Math.floor(Date.now()/1000)}
+function fresh(ts,max=60){const age=now()-Number(ts||0);return !!ts&&age>=0&&age<=max}
+function active(m){const n=now();return !!m&&Number(m.open_ts)<=n&&n<Number(m.close_ts)&&['active','open'].includes(m.status)&&!m.result}
+function setText(id,value){const el=$(id);if(el)el.textContent=value??'—'}
+function setStatus(mode,label){const el=$('status');if(!el)return;el.classList.toggle('stale',mode==='stale');el.classList.toggle('down',mode==='down');const dot=el.querySelector('.dot');el.replaceChildren();if(dot)el.append(dot);el.append(document.createTextNode(' '+label))}
+function selectedData(){return data?.symbols?.[selected]||{}}
+function updateAssetCards(){document.querySelectorAll('[data-sym]').forEach(el=>{const chosen=el.dataset.sym===selected;el.classList.toggle('selected',chosen);el.setAttribute('aria-pressed',String(chosen));})}
+function chart(x){
+ const all=(x.history||[]).filter(v=>Number(v.ts)>=now()-windowSeconds&&Number.isFinite(Number(v.price)));
+ const count=all.length;setText('sample-count',count+' real samples');
+ const line=$('line');if(!line)return;
+ if(count<2){line.setAttribute('d','');setText('chart-note','Collecting live market samples…');return}
+ const min=Math.min(...all.map(v=>Number(v.price))),max=Math.max(...all.map(v=>Number(v.price))),range=max-min||1,span=Math.max(1,Number(all.at(-1).ts)-Number(all[0].ts));
+ let previous=null;
+ const path=all.map(v=>{const t=Number(v.ts),p=Number(v.price),cmd=previous&&t-previous<=Math.max(60,data.fresh_seconds*2)?'L':'M';previous=t;return cmd+((t-Number(all[0].ts))*730/span+10).toFixed(1)+','+(202-180*(p-min)/range).toFixed(1)}).join(' ');
+ line.setAttribute('d',path);
+ setText('chart-note',money(min)+' — '+money(max)+' · '+clock(all[0].ts)+' to '+clock(all.at(-1).ts));
 }
-
-function draw(x){
- const samples=(x.history||[]).filter(v=>v.ts>=data.now-windowSeconds);
- $('sample-count').textContent=samples.length+' real samples';
- $('chart-note').textContent=samples.length>1?money(Math.min(...samples.map(v=>v.price)))+' — '+money(Math.max(...samples.map(v=>v.price)))+' · '+time(samples[0].ts)+' to '+time(samples.at(-1).ts):'Collecting live samples…';
- if(samples.length<2){$('line').setAttribute('d','');return;}
- const min=Math.min(...samples.map(v=>v.price)),max=Math.max(...samples.map(v=>v.price)),range=max-min||1,span=samples.at(-1).ts-samples[0].ts||1;let prev;
- $('line').setAttribute('d',samples.map(v=>{const cmd=prev&&v.ts-prev.ts<=data.fresh_seconds?'L':'M';prev=v;return cmd+((v.ts-samples[0].ts)*660/span).toFixed(1)+','+(205-180*(v.price-min)/range).toFixed(1);}).join(' '));
-}
-
-function historyRows(x){return [...(x.calls||[]),...(x.legacy_calls||[])].sort((a,b)=>b.created-a.created).slice(0,200);}
 function render(){
- document.querySelectorAll('[data-sym]').forEach(b=>{b.classList.toggle('active',b.dataset.sym===selected);b.setAttribute('aria-pressed',b.dataset.sym===selected);});
- $('market').textContent=selected+' 15 min';if(!data)return;
- for(const sym of ['BTC','ETH'])$(sym.toLowerCase()+'p').textContent=money(data.symbols[sym]?.price);
- const x=data.symbols[selected]||{},m=x.market||{},s=x.signal||{},i=x.ichimoku||{},momo=x.momentum||{};
- $('spot').textContent=money(x.price);$('round').textContent=m.close_ts?time(m.open_ts)+' – '+time(m.close_ts):'No active contract';$('target').textContent=money(m.target);
- $('yesask').textContent=m.yes_ask_cents==null?'—':m.yes_ask_cents+'¢';$('noask').textContent=m.no_ask_cents==null?'—':m.no_ask_cents+'¢';
- $('kticker').textContent=m.ticker||'No active contract';$('kerror').textContent=x.market_error||'Contract status: '+(m.status||'unavailable');
- $('rules').textContent=m.rules||'Official rules unavailable; no target inferred.';$('rules-secondary').textContent=m.rules_secondary||'';
- $('market-link').href=m.ticker?'https://kalshi.com/markets/'+encodeURIComponent(m.ticker.split('-')[0].toLowerCase())+'/'+encodeURIComponent(m.ticker.toLowerCase()):'https://kalshi.com';
+ if(!data)return;
+ updateAssetCards();
+ const x=selectedData(),m=x.market||{},s=x.signal||{},i=x.ichimoku||{},call=x.current_call||null,n=now();
+ const live=active(m),spotOK=connected&&fresh(x.price_updated,data.fresh_seconds)&&!x.error;
+ const marketOK=connected&&live&&fresh(m.updated_at,data.fresh_seconds)&&!x.market_error;
+ const candleOK=connected&&i.ready&&fresh(i.bar_end,150)&&!i.error;
+ setStatus(!connected?'down':spotOK&&marketOK&&candleOK?'up':'stale',!connected?'CONNECTION LOST':spotOK&&marketOK&&candleOK?'LIVE DATA':'CHECK FEEDS');
+ for(const sym of ['BTC','ETH'])setText(sym.toLowerCase()+'p',money(data.symbols?.[sym]?.price));
+ setText('market',selected+' · 15-minute market window');
+ setText('spot',money(x.price));
+ setText('round',live?clock(m.open_ts)+' — '+clock(m.close_ts):'NO ACTIVE CONTRACT');
+ setText('target',money(m.target));
+ setText('kticker',m.ticker||'Waiting for official contract');
+ setText('yesask',m.yes_ask_cents==null?'—':Number(m.yes_ask_cents).toFixed(0)+'¢');
+ setText('noask',m.no_ask_cents==null?'—':Number(m.no_ask_cents).toFixed(0)+'¢');
+ setText('call-ticker',live?m.ticker:'NO ACTIVE CONTRACT');
+ const eligible=spotOK&&marketOK&&candleOK&&n<m.close_ts-30&&s.ticker===m.ticker&&s.close_ts===m.close_ts&&call&&call.ticker===m.ticker&&Number(call.close_ts)===Number(m.close_ts)&&call.model_version===data.model_version;
+ const direction=eligible&&['UP','DOWN'].includes(call.direction)?call.direction:'WAIT';
+ const dir=$('direction');if(dir){dir.textContent=direction;dir.className='direction '+(direction==='UP'?'green':direction==='DOWN'?'red':'muted')}
+ setText('signal-status',direction==='WAIT'?'WAITING':direction==='UP'?'UP · YES':'DOWN · NO');
+ setText('call-expiry',live?'Current contract · closes '+stamp(m.close_ts):'Waiting for the next official active contract.');
+ setText('call-recorded',call&&live?'Forecast locked '+clock(call.created):'No forecast locked for this contract.');
+ setText('cutoff',live?n>=m.close_ts-30?'CLOSED':duration(m.close_ts-30-n):'—');
+ setText('countdown',live?duration(m.close_ts-n):'--:--');
+ let reason='Waiting for sufficient market confirmation.';
+ if(!connected)reason='Cannot reach the Miri collector. No current research call is displayed.';
+ else if(!live)reason='No active official Kalshi contract was found for this asset.';
+ else if(!spotOK)reason=x.error||'Spot reference is stale or unavailable.';
+ else if(!marketOK)reason=x.market_error||'Official contract lookup is stale or unavailable.';
+ else if(!candleOK)reason=i.reason||'Completed one-minute candle data is not ready.';
+ else if(n>=m.close_ts-30)reason='The recording window is closed for this contract.';
+ else if(!call)reason=s.reason||'Waiting for a saved forecast that matches this contract.';
+ else if(direction==='WAIT')reason=s.reason||'Research checks do not currently support a directional call.';
+ else reason=s.reason||'A forecast is locked for this active contract.';
+ setText('reason',reason);
  const checks=s.checks||[],passed=checks.filter(v=>v.passed).length;
- $('checks-count').textContent=passed+' / '+checks.length;$('checks-bar').style.width=(checks.length?100*passed/checks.length:0)+'%';
- const list=$('criteria');list.replaceChildren();for(const check of checks){const item=document.createElement('li');item.textContent=(check.passed?'✓ ':'○ ')+check.label;item.className=check.passed?'green':'muted';item.title=check.detail;list.append(item);}
- $('inputs').textContent='Tenkan '+money(i.tenkan)+' · Kijun '+money(i.kijun)+' · Current cloud '+money(i.cloud_bottom)+' to '+money(i.cloud_top)+' · Chikou '+(i.chikou||'unavailable')+' · Completed candle ended '+date(i.bar_end)+' · Momentum '+(momo.momentum_pct==null?'—':momo.momentum_pct.toFixed(4)+'%');
- const body=$('calls');body.replaceChildren();const calls=historyRows(x);
- if(!calls.length){const td=body.insertRow().insertCell();td.colSpan=5;td.className='empty';td.textContent='No saved calls yet. All checks must pass for a current contract.';}
- for(const c of calls){const tr=body.insertRow();tr.title=c.ticker;[date(c.close_ts),time(c.created),c.direction].forEach(value=>tr.insertCell().textContent=value);const td=tr.insertCell();td.className='evidence muted';td.textContent=c.model_version;
-  if(c.evidence){const detail=document.createElement('details'),summary=document.createElement('summary'),text=document.createElement('p');summary.textContent='Saved criteria';text.textContent=c.evidence;detail.append(summary,text);td.append(detail);}
-  tr.insertCell().textContent=c.status==='verified'?(c.direction===c.result?'Correct':'Wrong'):'Awaiting official settlement';
+ setText('checks-count',checks.length?passed+' / '+checks.length+' passed':'No checks');
+ const bar=$('checks-bar');if(bar)bar.style.width=(checks.length?100*passed/checks.length:0)+'%';
+ const criteria=$('criteria');if(criteria){criteria.replaceChildren();for(const c of checks){const item=document.createElement('span');item.textContent=(c.passed?'✓ ':'○ ')+c.label;item.title=c.detail||'';item.style.color=c.passed?'var(--green)':'var(--muted)';criteria.append(item)}}
+ const feature=i.research_features||{};
+ setText('inputs','EMA 5 '+money(feature.ema5)+' · EMA 13 '+money(feature.ema13)+' · RSI 7 '+(feature.rsi7??'—')+' · MACD '+(feature.macd_histogram_pct??'—')+'% · candles '+(i.bars??0));
+ setText('phone-status',!data.phone_alerts?.enabled?'ALERTS OFF':!data.phone_alerts?.configured?'TELEGRAM SETUP NEEDED':data.phone_alerts?.last?.status==='sent'?'TELEGRAM ACCEPTED LAST ALERT':'TELEGRAM CONNECTED');
+ const body=$('calls');if(body){body.replaceChildren();const calls=[...(x.calls||[]),...(x.legacy_calls||[])].sort((a,b)=>Number(b.created||0)-Number(a.created||0)).slice(0,30);
+ if(!calls.length){const tr=body.insertRow(),td=tr.insertCell();td.colSpan=5;td.className='empty-state';td.textContent='No saved research calls yet.'}
+ for(const c of calls){const tr=body.insertRow();const outcome=c.status==='verified'?(c.direction===c.result?'Correct':'Incorrect'):c.status==='pending'?'Pending':c.status||'Unresolved';[selected,c.direction||'—',money(c.reference_price),outcome,clock(c.created)].forEach(v=>tr.insertCell().textContent=v);tr.title=c.ticker||'';}
  }
  const stats=(x.stats||[]).find(v=>v.model_version===data.model_version)||{verified:0,wins:0,total:0};
- $('wins').textContent=stats.wins;$('losses').textContent=stats.verified-stats.wins;$('pending').textContent=stats.total-stats.verified;$('accuracy').textContent=stats.verified?(100*stats.wins/stats.verified).toFixed(1)+'%':'—';
- $('scored').textContent=stats.verified+' finalized outcomes · '+selected+' · combined model only';$('model-name').textContent=data.model_version;
- const alerts=data.phone_alerts||{},last=alerts.last||{};
- $('phone-status').textContent=!alerts.enabled?'Phone alerts are off. Follow PHONE-ALERTS.md to connect your Telegram bot.':!alerts.configured?'Phone alerts need Telegram setup in the server settings.':last.status==='sent'?'Telegram accepted the last alert '+date(last.sent_at)+'. Delivery to your phone depends on Telegram and your phone settings.':last.status==='retry'?'Telegram rate-limited the last attempt. A short, still-valid call may be retried.':['unknown','sending'].includes(last.status)?'Last delivery is unconfirmed; it will not be resent automatically.':last.status==='failed'?'Telegram rejected the last alert. Check the private bot and chat configuration.':'Telegram is configured. Waiting for a new confirmed current-contract call.';
- $('connection').textContent='Collector started '+date(data.started)+' · polling every '+data.poll_seconds+' seconds · last response '+time(data.now);draw(x);timer();
+ const verified=Number(stats.verified||0),wins=Number(stats.wins||0),total=Number(stats.total||0);
+ setText('wins',wins);setText('losses',Math.max(0,verified-wins));setText('pending',Math.max(0,total-verified));setText('accuracy',verified?(100*wins/verified).toFixed(1)+'%':'—');
+ setText('scored',verified+' finalized outcomes · '+selected);setText('model-name',data.model_version||'MODEL');
+ setText('connection','Collector started '+stamp(data.started)+' · polling every '+data.poll_seconds+'s · updated '+clock(data.now));
+ chart(x);
 }
 async function poll(){
- try{const response=await fetch('/api/state',{cache:'no-store',signal:AbortSignal.timeout(15000)});if(!response.ok)throw Error('HTTP '+response.status);const next=await response.json();if(!next.symbols||!next.model_version)throw Error('Invalid server response');data=next;lastResponse=Date.now();connectionOK=true;render();}
- catch(e){connectionOK=false;timer();$('status').textContent='Connection lost';$('status').className='tag red';$('connection').textContent='Cannot reach collector: '+e.message;}
- finally{setTimeout(poll,10000);}
+ try{const response=await fetch('/api/state',{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!response.ok)throw new Error('HTTP '+response.status);const next=await response.json();if(!next.symbols||!next.model_version)throw new Error('Unexpected API response');data=next;lastResponse=Date.now();connected=true;render();}
+ catch(error){connected=false;setStatus('down','CONNECTION LOST');setText('reason','Collector connection error: '+error.message);setText('connection','Unable to reach the Miri collector.');}
+ finally{pollTimer=setTimeout(poll,10000)}
 }
-document.querySelectorAll('[data-sym]').forEach(b=>b.onclick=()=>{selected=b.dataset.sym;render();});
-document.querySelectorAll('[data-window]').forEach(b=>b.onclick=()=>{windowSeconds=Number(b.dataset.window);document.querySelectorAll('[data-window]').forEach(v=>v.classList.toggle('active',v===b));render();});
-$('export').onclick=()=>{const calls=historyRows(data?.symbols[selected]||{}),keys=['ticker','symbol','created','close_ts','direction','model_version','status','result','verified_at','evidence','settlement_evidence'];const cell=v=>'"'+String(v??'').replaceAll('"','""')+'"';const csv=[keys.join(','),...calls.map(c=>keys.map(k=>cell(c[k])).join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'})),a=document.createElement('a');a.href=url;a.download='miri-'+selected+'-saved-calls.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
-setInterval(timer,1000);poll();
+function chooseAsset(sym){if(!['BTC','ETH'].includes(sym))return;selected=sym;const url=new URL(location.href);url.searchParams.set('asset',sym);history.replaceState({},'',url);render()}
+document.querySelectorAll('[data-sym]').forEach(el=>{el.addEventListener('click',()=>chooseAsset(el.dataset.sym));el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();chooseAsset(el.dataset.sym)}})});
+document.querySelectorAll('[data-window]').forEach(el=>el.addEventListener('click',()=>{windowSeconds=Number(el.dataset.window)||900;document.querySelectorAll('[data-window]').forEach(b=>b.classList.toggle('active',b===el));chart(selectedData())}));
+const exportButton=$('export');if(exportButton)exportButton.addEventListener('click',()=>{const rows=[...(selectedData().calls||[]),...(selectedData().legacy_calls||[])];const keys=['ticker','symbol','created','close_ts','direction','model_version','status','result','verified_at','reference_price'];const cell=v=>'"'+String(v??'').replaceAll('"','""')+'"';const csv=[keys.join(','),...rows.map(r=>keys.map(k=>cell(r[k])).join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='miri-'+selected.toLowerCase()+'-research-history.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});
+setInterval(()=>{if(data)render()},1000);
+poll();
