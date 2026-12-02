@@ -7,8 +7,9 @@ const duration=n=>{n=Math.max(0,Math.floor(n||0));return String(Math.floor(n/60)
 let selected=new URLSearchParams(location.search).get('asset');
 if(!['BTC','ETH'].includes(selected))selected='BTC';
 let data=null,lastResponse=0,connected=false,windowSeconds=900,pollTimer=null;
-const livePrices={BTC:null,ETH:null},liveHistory={BTC:[],ETH:[]};
-let liveSocket=null,socketReady=false,reconnectDelay=1000;
+const livePrices={BTC:null,ETH:null},liveHistory={BTC:[],ETH:[]},liveReceivedAt={BTC:0,ETH:0};
+let liveSocket=null,socketReady=false,reconnectDelay=1000,reconnectTimer=null,lastHeartbeatAt=0;
+let researchData=null,researchConnected=false,researchRenderKey='';
 function now(){return data?data.now+Math.floor((Date.now()-lastResponse)/1000):Math.floor(Date.now()/1000)}
 function fresh(ts,max=60){const age=now()-Number(ts||0);return !!ts&&age>=0&&age<=max}
 function active(m){const n=now();return !!m&&Number(m.open_ts)<=n&&n<Number(m.close_ts)&&['active','open'].includes(m.status)&&!m.result}
@@ -16,6 +17,7 @@ function setText(id,value){const el=$(id);if(el)el.textContent=value??'—'}
 function setStatus(mode,label){const el=$('status');if(!el)return;el.classList.toggle('stale',mode==='stale');el.classList.toggle('down',mode==='down');const dot=el.querySelector('.dot');el.replaceChildren();if(dot)el.append(dot);el.append(document.createTextNode(' '+label))}
 function selectedData(){return data?.symbols?.[selected]||{}}
 function updateAssetCards(){document.querySelectorAll('[data-sym]').forEach(el=>{const chosen=el.dataset.sym===selected;el.classList.toggle('selected',chosen);el.setAttribute('aria-pressed',String(chosen));})}
+function liveFresh(sym,maxAge=15000){return socketReady&&liveReceivedAt[sym]>0&&Date.now()-liveReceivedAt[sym]<=maxAge}
 function chart(x){
  const cutoff=now()-windowSeconds;
  const byTime=new Map();
@@ -41,7 +43,7 @@ function chart(x){
  glow?.setAttribute('d',path);
  area?.setAttribute('d',path+' L '+pts.at(-1).x.toFixed(2)+' 220 L '+pts[0].x.toFixed(2)+' 220 Z');
  if(dot){dot.setAttribute('cx',pts.at(-1).x);dot.setAttribute('cy',pts.at(-1).y);dot.setAttribute('visibility','visible')}
- const source=socketReady?'Coinbase live ticker':'Coinbase sampled feed';
+ const source=liveFresh(selected)?'COINBASE LIVE TICKS':'BACKEND FALLBACK · LIVE SOCKET '+(socketReady?'WAITING':'RECONNECTING');
  setText('chart-note',source+' · '+money(min)+' — '+money(max));
 }
 function render(){
@@ -52,9 +54,9 @@ function render(){
  const marketOK=connected&&live&&fresh(m.updated_at,data.fresh_seconds)&&!x.market_error;
  const candleOK=connected&&i.ready&&fresh(i.bar_end,150)&&!i.error;
  setStatus(!connected?'down':spotOK&&marketOK&&candleOK?'up':'stale',!connected?'CONNECTION LOST':spotOK&&marketOK&&candleOK?'LIVE DATA':'CHECK FEEDS');
- for(const sym of ['BTC','ETH'])setText(sym.toLowerCase()+'p',money(livePrices[sym]??data.symbols?.[sym]?.price));
+ for(const sym of ['BTC','ETH'])setText(sym.toLowerCase()+'p',money(liveFresh(sym)?livePrices[sym]:data.symbols?.[sym]?.price));
  setText('market',selected+' · 15-minute market window');
- setText('spot',money(livePrices[selected]??x.price));
+ setText('spot',money(liveFresh(selected)?livePrices[selected]:x.price));
  setText('round',live?clock(m.open_ts)+' — '+clock(m.close_ts):'NO ACTIVE CONTRACT');
  setText('target',money(m.target));
  setText('kticker',m.ticker||'Waiting for official contract');
@@ -97,48 +99,117 @@ function render(){
  setText('scored',verified+' finalized outcomes · '+selected);setText('model-name',data.model_version||'MODEL');
  setText('connection','Collector started '+stamp(data.started)+' · polling every '+data.poll_seconds+'s · updated '+clock(data.now));
  chart(x);
+ renderResearch();
 }
 async function poll(){
  try{const response=await fetch('/api/state',{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!response.ok)throw new Error('HTTP '+response.status);const next=await response.json();if(!next.symbols||!next.model_version)throw new Error('Unexpected API response');data=next;lastResponse=Date.now();connected=true;render();}
  catch(error){connected=false;setStatus('down','CONNECTION LOST');setText('reason','Collector connection error: '+error.message);setText('connection','Unable to reach the Miri collector.');}
  finally{pollTimer=setTimeout(poll,10000)}
 }
+function scheduleLiveReconnect(){
+ if(reconnectTimer)return;
+ const delay=reconnectDelay;
+ reconnectTimer=setTimeout(()=>{reconnectTimer=null;connectLiveFeed()},delay);
+ reconnectDelay=Math.min(30000,reconnectDelay*2);
+}
 function connectLiveFeed(){
+ if(liveSocket&&(liveSocket.readyState===WebSocket.CONNECTING||liveSocket.readyState===WebSocket.OPEN))return;
  try{
   liveSocket=new WebSocket('wss://ws-feed.exchange.coinbase.com');
   liveSocket.onopen=()=>{
-   socketReady=true;reconnectDelay=1000;
-   liveSocket.send(JSON.stringify({type:'subscribe',product_ids:['BTC-USD','ETH-USD'],channels:['ticker']}));
-   setText('chart-note','Coinbase live ticker connected');
+   socketReady=true;lastHeartbeatAt=Date.now();reconnectDelay=1000;
+   liveSocket.send(JSON.stringify({type:'subscribe',product_ids:['BTC-USD','ETH-USD'],channels:['ticker','heartbeat']}));
+   if(data)chart(selectedData());
   };
   liveSocket.onmessage=event=>{
    let msg;try{msg=JSON.parse(event.data)}catch{return}
+   lastHeartbeatAt=Date.now();
    if(msg.type!=='ticker'||!['BTC-USD','ETH-USD'].includes(msg.product_id))return;
    const sym=msg.product_id.startsWith('BTC')?'BTC':'ETH',price=Number(msg.price);
    if(!Number.isFinite(price)||price<=0)return;
-   const ts=msg.time?Date.parse(msg.time)/1000:Date.now()/1000;
-   livePrices[sym]=price;
+   const parsed=msg.time?Date.parse(msg.time)/1000:NaN;
+   const ts=Number.isFinite(parsed)?parsed:Date.now()/1000;
+   livePrices[sym]=price;liveReceivedAt[sym]=Date.now();
    const points=liveHistory[sym],last=points.at(-1);
-   // Keep one genuine exchange observation per second to keep the SVG light.
    if(!last||Math.floor(ts)>Math.floor(last.ts))points.push({ts,price});
-   else if(last&&Math.floor(ts)===Math.floor(last.ts))last.price=price;
-   while(points.length&&points[0].ts< Date.now()/1000-3700)points.shift();
+   else if(Math.floor(ts)===Math.floor(last.ts))last.price=price;
+   while(points.length&&points[0].ts<Date.now()/1000-3700)points.shift();
    if(sym===selected){
     setText('spot',money(price));
     if(data)chart(selectedData());
    }
    setText(sym.toLowerCase()+'p',money(price));
   };
-  liveSocket.onerror=()=>{socketReady=false;};
+  liveSocket.onerror=()=>{socketReady=false;try{liveSocket.close()}catch{}};
   liveSocket.onclose=()=>{
-   socketReady=false;
-   setTimeout(connectLiveFeed,reconnectDelay);
-   reconnectDelay=Math.min(30000,reconnectDelay*2);
+   socketReady=false;liveReceivedAt.BTC=0;liveReceivedAt.ETH=0;
+   if(data){render();}scheduleLiveReconnect();
   };
  }catch(error){
-  socketReady=false;
-  setTimeout(connectLiveFeed,reconnectDelay);
-  reconnectDelay=Math.min(30000,reconnectDelay*2);
+  socketReady=false;scheduleLiveReconnect();
+ }
+}
+setInterval(()=>{
+ if(socketReady&&Date.now()-lastHeartbeatAt>25000){
+  try{liveSocket.close()}catch{socketReady=false;scheduleLiveReconnect()}
+ }else if(!socketReady&&!reconnectTimer) scheduleLiveReconnect();
+},5000);
+async function pollResearch(){
+ try{
+  const response=await fetch('/api/research',{cache:'no-store',signal:AbortSignal.timeout(15000)});
+  if(!response.ok)throw new Error('HTTP '+response.status);
+  const next=await response.json();
+  if(!next.report||!next.report.models)throw new Error('Unexpected research response');
+  researchData=next;researchConnected=true;renderResearch();
+ }catch(error){
+  researchConnected=false;
+  setText('research-updated','RESEARCH FEED UNAVAILABLE');
+  setText('research-insight','Settlement diagnostics could not refresh. This does not affect the live monitor or signal engine.');
+ }
+}
+function renderResearch(){
+ const modelName=data?.model_version;
+ const model=researchData?.report?.models?.[modelName];
+ const overall=model?.overall;
+ if(!researchData||!overall){
+  setText('research-accuracy','—');setText('research-sample','Waiting for verified settlement data');
+  setText('research-updated',!researchConnected?'UNAVAILABLE':researchData?'NO DATA FOR MODEL':'CONNECTING');
+  return;
+ }
+ const renderKey=String(modelName)+'|'+String(researchData.generated_at);
+ if(renderKey===researchRenderKey){
+  if(!researchConnected){setText('research-updated','STALE · LAST GOOD DATA');setText('research-insight','The latest refresh failed. Showing the last successful verified-settlement report. Live monitoring and signal logic are unaffected.');}
+  return;
+ }
+ researchRenderKey=renderKey;
+ const verified=Number(overall.verified||0),wins=Number(overall.wins||0),losses=Number(overall.losses||0),pending=Number(overall.pending_or_unresolved||0);
+ const ready=verified>=30;
+ setText('research-accuracy',ready?(overall.accuracy_pct??'—')+'%':'—');
+ setText('research-sample',verified+' / 30 verified outcomes');
+ setText('research-updated',(researchConnected?'UPDATED ':'STALE · LAST GOOD DATA · ')+clock(researchData.generated_at));
+ setText('research-calls',overall.calls);setText('research-verified',verified);
+ setText('research-pending',pending);setText('research-wins',wins);setText('research-losses',losses);setText('research-model',modelName||'MODEL');
+ const cohorts=$('research-cohorts');
+ if(cohorts){
+  cohorts.replaceChildren();
+  const labels={momentum_alignment:'Momentum alignment',rsi7_zone:'RSI 7 zone',atr14_pct_regime:'ATR 14 volatility',score_strength:'Signal strength'};
+  let validated=0;
+  for(const [feature,buckets] of Object.entries(model.feature_splits||{})){
+   const group=document.createElement('div');group.className='cohort-group';
+   const heading=document.createElement('div');heading.className='cohort-heading';heading.textContent=labels[feature]||feature;group.append(heading);
+   for(const [bucket,summary] of Object.entries(buckets||{})){
+    const n=Number(summary.verified||0),mature=n>=30;
+    if(mature)validated++;
+    const row=document.createElement('div');row.className='cohort-row';
+    const name=document.createElement('span');name.textContent=bucket.replaceAll('_',' ');
+    const detail=document.createElement('span');
+    detail.textContent=n+' verified · '+(mature&&summary.accuracy_pct!=null?summary.accuracy_pct+'%':'below 30');
+    detail.className=mature?'cohort-mature':'cohort-small';
+    row.append(name,detail);group.append(row);
+   }
+   cohorts.append(group);
+  }
+  setText('research-insight',ready?(validated?'At least one feature cohort has 30+ verified outcomes. Treat differences as descriptive evidence, not proof of a predictive edge.':'Overall sample reached 30, but no individual feature cohort has 30 verified outcomes yet.'):'Collecting official Kalshi settlements. Accuracy and feature comparisons stay exploratory until each relevant group has at least 30 verified outcomes.');
  }
 }
 function chooseAsset(sym){if(!['BTC','ETH'].includes(sym))return;selected=sym;const url=new URL(location.href);url.searchParams.set('asset',sym);history.replaceState({},'',url);render()}
@@ -148,3 +219,5 @@ const exportButton=$('export');if(exportButton)exportButton.addEventListener('cl
 setInterval(()=>{if(data)render()},1000);
 connectLiveFeed();
 poll();
+pollResearch();
+setInterval(pollResearch,60000);
