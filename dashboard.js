@@ -209,7 +209,7 @@ function renderResearch(){
  const cohorts=$('research-cohorts');
  if(cohorts){
   cohorts.replaceChildren();
-  const labels={momentum_alignment:'Momentum alignment',rsi7_zone:'RSI 7 zone',atr14_pct_regime:'ATR 14 volatility',score_strength:'Signal strength'};
+  const labels={momentum_alignment:'Momentum alignment',rsi7_zone:'RSI 7 zone',atr14_pct_regime:'ATR 14 volatility',ichimoku_strength:'Ichimoku confluence strength',momentum_strength:'Separate momentum score'};
   let validated=0;
   for(const [feature,buckets] of Object.entries(model.feature_splits||{})){
    const group=document.createElement('div');group.className='cohort-group';
@@ -226,7 +226,25 @@ function renderResearch(){
    }
    cohorts.append(group);
   }
-  setText('research-insight',ready?(validated?'At least one feature cohort has 30+ verified outcomes. Treat differences as descriptive evidence, not proof of a predictive edge.':'Overall sample reached 30, but no individual feature cohort has 30 verified outcomes yet.'):'Collecting official Kalshi settlements. Accuracy and feature comparisons stay exploratory until each relevant group has at least 30 verified outcomes.');
+  const tradeBody=$('research-trades');
+  if(tradeBody){
+   tradeBody.replaceChildren();
+   const trades=model.trade_diagnostics||[];
+   if(!trades.length){const tr=tradeBody.insertRow(),td=tr.insertCell();td.colSpan=8;td.className='empty-state';td.textContent='No frozen trade diagnostics available yet.'}
+   for(const d of trades.slice(0,30)){
+    const tr=tradeBody.insertRow();
+    const targetGap=d.spot_minus_target==null?'—':(d.spot_minus_target>=0?'+':'')+money(d.spot_minus_target);
+    const ema=d.ema5==null||d.ema13==null?'—':(d.ema5>d.ema13?'BULLISH':d.ema5<d.ema13?'BEARISH':'FLAT');
+    const remaining=d.seconds_to_close_at_recording==null?'—':duration(d.seconds_to_close_at_recording);
+    const settlement=d.status==='verified'?(d.correct?'WIN':'LOSS'):String(d.status||'UNKNOWN').toUpperCase();
+    const checks=d.checks_total?d.checks_passed+'/'+d.checks_total:'—';
+    const values=[(d.symbol||'—')+' · '+(d.direction||'—'),targetGap,d.rsi7==null?'—':Number(d.rsi7).toFixed(1),ema,(d.momentum_direction||'—')+' · '+(d.momentum_score==null?'—':Number(d.momentum_score).toFixed(1)),remaining,checks,settlement];
+    values.forEach((v,index)=>{const td=tr.insertCell();td.textContent=v;if(index===7)td.style.color=d.status==='verified'?(d.correct?'var(--green)':'var(--red)'):'var(--muted)'});
+    tr.title=(d.ticker||'')+' · '+stamp(d.created)+' · target '+(d.contract_target==null?'unknown':money(d.contract_target));
+   }
+  }
+  const coverage=model.diagnostic_coverage||{};
+  setText('research-insight',ready?(validated?'At least one feature cohort has 30+ verified outcomes. Differences remain descriptive, not proof of a predictive edge. ':'Overall sample reached 30, but no individual feature cohort has 30 verified outcomes yet.'):'Collecting official Kalshi settlements. Keep comparisons exploratory until each relevant group has at least 30 verified outcomes.')+' Frozen diagnostics coverage: target '+(coverage.calls_with_target||0)+' · RSI '+(coverage.calls_with_rsi7||0)+' · EMA '+(coverage.calls_with_ema_alignment||0)+' · timing '+(coverage.calls_with_remaining_time||0)+' of '+overall.calls+' calls.';
  }
 }
 function chooseAsset(sym){if(!['BTC','ETH'].includes(sym))return;selected=sym;const url=new URL(location.href);url.searchParams.set('asset',sym);history.replaceState({},'',url);render()}
