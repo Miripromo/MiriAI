@@ -8,6 +8,7 @@ from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 import ichimoku
 import telegram_alerts
+import research_report
 
 BASE=Path(__file__).resolve().parent
 DATA=Path(os.getenv('DATA_DIR',str(BASE))); DATA.mkdir(parents=True,exist_ok=True)
@@ -271,6 +272,10 @@ class Handler(SimpleHTTPRequestHandler):
  def do_GET(self):
   path=urllib.parse.urlsplit(self.path).path
   if path=='/health':return self.send_json({'ok':True,'uptime_seconds':int(time.time())-STARTED,'poll_seconds':POLL})
+  if path=='/api/research':
+   with db() as c:
+    records=[dict(r) for r in c.execute('SELECT * FROM contract_calls ORDER BY created DESC').fetchall()]
+   return self.send_json({'generated_at':int(time.time()),'report':research_report.build_report(records)})
   if path=='/api/state':
    return self.send_json(snapshot())
   if path in ('/','/index.html'):
