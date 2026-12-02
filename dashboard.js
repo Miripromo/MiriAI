@@ -9,7 +9,7 @@ if(!['BTC','ETH'].includes(selected))selected='BTC';
 let data=null,lastResponse=0,connected=false,windowSeconds=900,pollTimer=null;
 const livePrices={BTC:null,ETH:null},liveHistory={BTC:[],ETH:[]},liveReceivedAt={BTC:0,ETH:0};
 let liveSocket=null,socketReady=false,reconnectDelay=1000,reconnectTimer=null,lastHeartbeatAt=0;
-let researchData=null,researchConnected=false;
+let researchData=null,researchConnected=false,researchRenderKey='';
 function now(){return data?data.now+Math.floor((Date.now()-lastResponse)/1000):Math.floor(Date.now()/1000)}
 function fresh(ts,max=60){const age=now()-Number(ts||0);return !!ts&&age>=0&&age<=max}
 function active(m){const n=now();return !!m&&Number(m.open_ts)<=n&&n<Number(m.close_ts)&&['active','open'].includes(m.status)&&!m.result}
@@ -153,7 +153,6 @@ setInterval(()=>{
  if(socketReady&&Date.now()-lastHeartbeatAt>25000){
   try{liveSocket.close()}catch{socketReady=false;scheduleLiveReconnect()}
  }else if(!socketReady&&!reconnectTimer) scheduleLiveReconnect();
- if(data)render();
 },5000);
 async function pollResearch(){
  try{
@@ -177,6 +176,9 @@ function renderResearch(){
   setText('research-updated',researchConnected?'COLLECTING':'CONNECTING');
   return;
  }
+ const renderKey=String(modelName)+'|'+String(researchData.generated_at);
+ if(renderKey===researchRenderKey)return;
+ researchRenderKey=renderKey;
  const verified=Number(overall.verified||0),wins=Number(overall.wins||0),losses=Number(overall.losses||0),pending=Number(overall.pending_or_unresolved||0);
  const ready=verified>=30;
  setText('research-accuracy',ready?(overall.accuracy_pct??'—')+'%':'—');
