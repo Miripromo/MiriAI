@@ -7,6 +7,8 @@ const duration=n=>{n=Math.max(0,Math.floor(n||0));return String(Math.floor(n/60)
 let selected=new URLSearchParams(location.search).get('asset');
 if(!['BTC','ETH'].includes(selected))selected='BTC';
 let data=null,lastResponse=0,connected=false,windowSeconds=900,pollTimer=null;
+const livePrices={BTC:null,ETH:null},liveHistory={BTC:[],ETH:[]};
+let liveSocket=null,socketReady=false,reconnectDelay=1000;
 function now(){return data?data.now+Math.floor((Date.now()-lastResponse)/1000):Math.floor(Date.now()/1000)}
 function fresh(ts,max=60){const age=now()-Number(ts||0);return !!ts&&age>=0&&age<=max}
 function active(m){const n=now();return !!m&&Number(m.open_ts)<=n&&n<Number(m.close_ts)&&['active','open'].includes(m.status)&&!m.result}
@@ -15,15 +17,32 @@ function setStatus(mode,label){const el=$('status');if(!el)return;el.classList.t
 function selectedData(){return data?.symbols?.[selected]||{}}
 function updateAssetCards(){document.querySelectorAll('[data-sym]').forEach(el=>{const chosen=el.dataset.sym===selected;el.classList.toggle('selected',chosen);el.setAttribute('aria-pressed',String(chosen));})}
 function chart(x){
- const all=(x.history||[]).filter(v=>Number(v.ts)>=now()-windowSeconds&&Number.isFinite(Number(v.price)));
- const count=all.length;setText('sample-count',count+' real samples');
- const line=$('line');if(!line)return;
- if(count<2){line.setAttribute('d','');setText('chart-note','Collecting live market samples…');return}
- const min=Math.min(...all.map(v=>Number(v.price))),max=Math.max(...all.map(v=>Number(v.price))),range=max-min||1,span=Math.max(1,Number(all.at(-1).ts)-Number(all[0].ts));
- let previous=null;
- const path=all.map(v=>{const t=Number(v.ts),p=Number(v.price),cmd=previous&&t-previous<=Math.max(60,data.fresh_seconds*2)?'L':'M';previous=t;return cmd+((t-Number(all[0].ts))*730/span+10).toFixed(1)+','+(202-180*(p-min)/range).toFixed(1)}).join(' ');
+ const cutoff=now()-windowSeconds;
+ const byTime=new Map();
+ for(const v of [...(x.history||[]),...(liveHistory[selected]||[])]) {
+  const ts=Number(v.ts),price=Number(v.price);
+  if(Number.isFinite(ts)&&Number.isFinite(price)&&ts>=cutoff)byTime.set(ts,{ts,price});
+ }
+ const all=[...byTime.values()].sort((a,b)=>a.ts-b.ts);
+ const count=all.length;setText('sample-count',count+' live samples');
+ const line=$('line'),area=$('area'),glow=$('glow'),dot=$('chart-dot');if(!line)return;
+ if(count<2){line.setAttribute('d','');area?.setAttribute('d','');glow?.setAttribute('d','');dot?.setAttribute('visibility','hidden');setText('chart-note','Connecting to live market feed…');return}
+ const min=Math.min(...all.map(v=>v.price)),max=Math.max(...all.map(v=>v.price));
+ const pad=Math.max((max-min)*.12,max*.00008,0.01),lo=min-pad,hi=max+pad,range=hi-lo;
+ const first=all[0].ts,last=all.at(-1).ts,span=Math.max(1,last-first);
+ const pts=all.map(v=>({x:10+(v.ts-first)*740/span,y:202-180*(v.price-lo)/range}));
+ let path='M '+pts[0].x.toFixed(2)+' '+pts[0].y.toFixed(2);
+ for(let i=0;i<pts.length-1;i++){
+  const p0=pts[Math.max(0,i-1)],p1=pts[i],p2=pts[i+1],p3=pts[Math.min(pts.length-1,i+2)];
+  const dx1=(p2.x-p0.x)/6,dy1=(p2.y-p0.y)/6,dx2=(p3.x-p1.x)/6,dy2=(p3.y-p1.y)/6;
+  path+=' C '+(p1.x+dx1).toFixed(2)+' '+(p1.y+dy1).toFixed(2)+' '+(p2.x-dx2).toFixed(2)+' '+(p2.y-dy2).toFixed(2)+' '+p2.x.toFixed(2)+' '+p2.y.toFixed(2);
+ }
  line.setAttribute('d',path);
- setText('chart-note',money(min)+' — '+money(max)+' · '+clock(all[0].ts)+' to '+clock(all.at(-1).ts));
+ glow?.setAttribute('d',path);
+ area?.setAttribute('d',path+' L '+pts.at(-1).x.toFixed(2)+' 220 L '+pts[0].x.toFixed(2)+' 220 Z');
+ if(dot){dot.setAttribute('cx',pts.at(-1).x);dot.setAttribute('cy',pts.at(-1).y);dot.setAttribute('visibility','visible')}
+ const source=socketReady?'Coinbase live ticker':'Coinbase sampled feed';
+ setText('chart-note',source+' · '+money(min)+' — '+money(max));
 }
 function render(){
  if(!data)return;
@@ -33,9 +52,9 @@ function render(){
  const marketOK=connected&&live&&fresh(m.updated_at,data.fresh_seconds)&&!x.market_error;
  const candleOK=connected&&i.ready&&fresh(i.bar_end,150)&&!i.error;
  setStatus(!connected?'down':spotOK&&marketOK&&candleOK?'up':'stale',!connected?'CONNECTION LOST':spotOK&&marketOK&&candleOK?'LIVE DATA':'CHECK FEEDS');
- for(const sym of ['BTC','ETH'])setText(sym.toLowerCase()+'p',money(data.symbols?.[sym]?.price));
+ for(const sym of ['BTC','ETH'])setText(sym.toLowerCase()+'p',money(livePrices[sym]??data.symbols?.[sym]?.price));
  setText('market',selected+' · 15-minute market window');
- setText('spot',money(x.price));
+ setText('spot',money(livePrices[selected]??x.price));
  setText('round',live?clock(m.open_ts)+' — '+clock(m.close_ts):'NO ACTIVE CONTRACT');
  setText('target',money(m.target));
  setText('kticker',m.ticker||'Waiting for official contract');
@@ -84,9 +103,48 @@ async function poll(){
  catch(error){connected=false;setStatus('down','CONNECTION LOST');setText('reason','Collector connection error: '+error.message);setText('connection','Unable to reach the Miri collector.');}
  finally{pollTimer=setTimeout(poll,10000)}
 }
+function connectLiveFeed(){
+ try{
+  liveSocket=new WebSocket('wss://ws-feed.exchange.coinbase.com');
+  liveSocket.onopen=()=>{
+   socketReady=true;reconnectDelay=1000;
+   liveSocket.send(JSON.stringify({type:'subscribe',product_ids:['BTC-USD','ETH-USD'],channels:['ticker']}));
+   setText('chart-note','Coinbase live ticker connected');
+  };
+  liveSocket.onmessage=event=>{
+   let msg;try{msg=JSON.parse(event.data)}catch{return}
+   if(msg.type!=='ticker'||!['BTC-USD','ETH-USD'].includes(msg.product_id))return;
+   const sym=msg.product_id.startsWith('BTC')?'BTC':'ETH',price=Number(msg.price);
+   if(!Number.isFinite(price)||price<=0)return;
+   const ts=msg.time?Date.parse(msg.time)/1000:Date.now()/1000;
+   livePrices[sym]=price;
+   const points=liveHistory[sym],last=points.at(-1);
+   // Keep one genuine exchange observation per second to keep the SVG light.
+   if(!last||Math.floor(ts)>Math.floor(last.ts))points.push({ts,price});
+   else if(last&&Math.floor(ts)===Math.floor(last.ts))last.price=price;
+   while(points.length&&points[0].ts< Date.now()/1000-3700)points.shift();
+   if(sym===selected){
+    setText('spot',money(price));
+    if(data)chart(selectedData());
+   }
+   setText(sym.toLowerCase()+'p',money(price));
+  };
+  liveSocket.onerror=()=>{socketReady=false;};
+  liveSocket.onclose=()=>{
+   socketReady=false;
+   setTimeout(connectLiveFeed,reconnectDelay);
+   reconnectDelay=Math.min(30000,reconnectDelay*2);
+  };
+ }catch(error){
+  socketReady=false;
+  setTimeout(connectLiveFeed,reconnectDelay);
+  reconnectDelay=Math.min(30000,reconnectDelay*2);
+ }
+}
 function chooseAsset(sym){if(!['BTC','ETH'].includes(sym))return;selected=sym;const url=new URL(location.href);url.searchParams.set('asset',sym);history.replaceState({},'',url);render()}
 document.querySelectorAll('[data-sym]').forEach(el=>{el.addEventListener('click',()=>chooseAsset(el.dataset.sym));el.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();chooseAsset(el.dataset.sym)}})});
 document.querySelectorAll('[data-window]').forEach(el=>el.addEventListener('click',()=>{windowSeconds=Number(el.dataset.window)||900;document.querySelectorAll('[data-window]').forEach(b=>b.classList.toggle('active',b===el));chart(selectedData())}));
 const exportButton=$('export');if(exportButton)exportButton.addEventListener('click',()=>{const rows=[...(selectedData().calls||[]),...(selectedData().legacy_calls||[])];const keys=['ticker','symbol','created','close_ts','direction','model_version','status','result','verified_at','reference_price'];const cell=v=>'"'+String(v??'').replaceAll('"','""')+'"';const csv=[keys.join(','),...rows.map(r=>keys.map(k=>cell(r[k])).join(','))].join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='miri-'+selected.toLowerCase()+'-research-history.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)});
 setInterval(()=>{if(data)render()},1000);
+connectLiveFeed();
 poll();
