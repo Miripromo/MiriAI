@@ -2,13 +2,22 @@
 
 This report is descriptive research, not a trained model, confidence estimate,
 or recommendation to change live signal rules. Only finalized Kalshi outcomes
-count toward accuracy.
+count toward accuracy. All diagnostics are derived from evidence frozen when
+each call was recorded; this module never recalculates or changes a live signal.
 """
 import json
 
 
 def _pct(wins, verified):
     return round(100.0 * wins / verified, 1) if verified else None
+
+
+def _number(value):
+    try:
+        result = float(value)
+        return result if result == result and abs(result) != float("inf") else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _summary(rows):
@@ -27,7 +36,8 @@ def _summary(rows):
 
 
 def _bucket(value, edges, labels):
-    if not isinstance(value, (int, float)):
+    value = _number(value)
+    if value is None:
         return "unknown"
     for edge, label in zip(edges, labels):
         if value < edge:
@@ -35,18 +45,79 @@ def _bucket(value, edges, labels):
     return labels[-1]
 
 
+def _evidence(row):
+    try:
+        value = json.loads(row.get("evidence") or "{}")
+        return value if isinstance(value, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def _diagnostic(row):
+    ev = _evidence(row)
+    market = ev.get("market") or {}
+    momentum = ev.get("momentum") or {}
+    ichimoku = ev.get("ichimoku") or {}
+    features = ichimoku.get("research_features") or {}
+    direction = row.get("direction")
+    mom_direction = momentum.get("direction")
+    target = _number(market.get("target"))
+    spot = _number(row.get("reference_price"))
+    candle_close = _number(ichimoku.get("close"))
+    distance = spot - target if spot is not None and target is not None else None
+    checks = ev.get("checks") or []
+    passed = sum(bool(item.get("passed")) for item in checks if isinstance(item, dict))
+    failed = sum(not bool(item.get("passed")) for item in checks if isinstance(item, dict))
+    created = _number(row.get("created"))
+    close_ts = _number(row.get("close_ts"))
+    remaining = max(0, int(close_ts - created)) if created is not None and close_ts is not None else None
+    ema5 = _number(features.get("ema5"))
+    ema13 = _number(features.get("ema13"))
+    spread_pct = _number(features.get("ema_spread_pct"))
+    if spread_pct is None and ema5 is not None and ema13 not in (None, 0):
+        spread_pct = 100.0 * (ema5 / ema13 - 1.0)
+    alignment = ("agree" if mom_direction == direction else
+                 "conflict" if mom_direction in ("UP", "DOWN") else "neutral_or_wait")
+    return {
+        "ticker": row.get("ticker"),
+        "symbol": row.get("symbol"),
+        "created": row.get("created"),
+        "close_ts": row.get("close_ts"),
+        "direction": direction,
+        "status": row.get("status"),
+        "result": row.get("result"),
+        "correct": (direction == row.get("result")) if row.get("status") == "verified" else None,
+        "reference_spot": spot,
+        "contract_target": target,
+        "spot_minus_target": round(distance, 8) if distance is not None else None,
+        "spot_target_distance_pct": round(100.0 * distance / target, 6)
+            if distance is not None and target not in (None, 0) else None,
+        "candle_close": candle_close,
+        "candle_minus_target": round(candle_close - target, 8)
+            if candle_close is not None and target is not None else None,
+        "seconds_to_close_at_recording": remaining,
+        "momentum_direction": mom_direction,
+        "momentum_score": _number(row.get("score")),
+        "momentum_alignment": alignment,
+        "ichimoku_strength_pct": _number(ichimoku.get("strength")),
+        "rsi7": _number(features.get("rsi7")),
+        "ema5": ema5,
+        "ema13": ema13,
+        "ema_spread_pct": spread_pct,
+        "macd_histogram_pct": _number(features.get("macd_histogram_pct")),
+        "atr14_pct": _number(features.get("atr14_pct")),
+        "checks_passed": passed,
+        "checks_failed": failed,
+        "checks_total": passed + failed,
+    }
+
+
 def build_report(records):
-    """Build per-model, per-symbol and frozen-feature outcome breakdowns."""
+    """Build per-model, per-symbol, frozen-feature and per-call diagnostics."""
     rows = []
     for source in records:
         row = dict(source)
-        try:
-            evidence = json.loads(row.get("evidence") or "{}")
-            if not isinstance(evidence, dict):
-                evidence = {}
-        except (TypeError, ValueError):
-            evidence = {}
-        row["_evidence"] = evidence
+        row["_evidence"] = _evidence(row)
         rows.append(row)
 
     models = sorted({str(r.get("model_version") or "unknown") for r in rows})
@@ -54,6 +125,8 @@ def build_report(records):
         "kind": "descriptive_settlement_attribution",
         "not_a_probability_or_backtest": True,
         "accuracy_denominator": "verified official Kalshi settlements only",
+        "diagnostics_source": "frozen evidence captured when each call was recorded",
+        "minimum_verified_for_interpretation": 30,
         "models": {},
     }
 
@@ -61,7 +134,7 @@ def build_report(records):
         model_rows = [r for r in rows
                       if str(r.get("model_version") or "unknown") == model]
         model_result = {"overall": _summary(model_rows), "symbols": {},
-                        "feature_splits": {}}
+                        "feature_splits": {}, "trade_diagnostics": []}
         for symbol in ("BTC", "ETH"):
             model_result["symbols"][symbol] = _summary(
                 [r for r in model_rows if r.get("symbol") == symbol])
@@ -70,7 +143,8 @@ def build_report(records):
             "momentum_alignment": {},
             "rsi7_zone": {},
             "atr14_pct_regime": {},
-            "score_strength": {},
+            "ichimoku_strength": {},
+            "momentum_strength": {},
         }
         for row in model_rows:
             ev = row["_evidence"]
@@ -82,20 +156,22 @@ def build_report(records):
             alignment = ("agree" if mom_direction == direction else
                          "conflict" if mom_direction in ("UP", "DOWN") else
                          "neutral_or_wait")
-            rsi = features.get("rsi7")
-            rsi_zone = _bucket(rsi, [30, 45, 55, 70],
+            rsi_zone = _bucket(features.get("rsi7"), [30, 45, 55, 70],
                                ["oversold", "weak", "neutral", "strong", "overbought"])
-            atr = features.get("atr14_pct")
-            atr_zone = _bucket(atr, [0.03, 0.08],
+            atr_zone = _bucket(features.get("atr14_pct"), [0.03, 0.08],
                                ["low", "normal", "high"])
-            score = row.get("score")
-            score_zone = _bucket(score, [20, 40, 60, 80],
-                                 ["very_low", "low", "medium", "high", "very_high"])
+            # The model's own confluence strength is 0-100 in ichimoku.strength.
+            # contract_calls.score is the separate momentum indicator score.
+            ichimoku_zone = _bucket(ichimoku.get("strength"), [20, 40, 60, 80],
+                                    ["very_low", "low", "medium", "high", "very_high"])
+            momentum_zone = _bucket(row.get("score"), [20, 40, 60, 80],
+                                    ["very_low", "low", "medium", "high", "very_high"])
             for name, key in (
                 ("momentum_alignment", alignment),
                 ("rsi7_zone", rsi_zone),
                 ("atr14_pct_regime", atr_zone),
-                ("score_strength", score_zone),
+                ("ichimoku_strength", ichimoku_zone),
+                ("momentum_strength", momentum_zone),
             ):
                 groups[name].setdefault(key, []).append(row)
 
@@ -104,6 +180,16 @@ def build_report(records):
                 key: _summary(bucket_rows)
                 for key, bucket_rows in sorted(buckets.items())
             }
+        diagnostics = [_diagnostic(row) for row in model_rows]
+        diagnostics.sort(key=lambda item: _number(item.get("created")) or 0, reverse=True)
+        model_result["trade_diagnostics"] = diagnostics
+        model_result["diagnostic_coverage"] = {
+            "calls_with_target": sum(d["contract_target"] is not None for d in diagnostics),
+            "calls_with_rsi7": sum(d["rsi7"] is not None for d in diagnostics),
+            "calls_with_ema_alignment": sum(d["ema5"] is not None and d["ema13"] is not None for d in diagnostics),
+            "calls_with_remaining_time": sum(d["seconds_to_close_at_recording"] is not None for d in diagnostics),
+            "calls_with_recorded_checks": sum(d["checks_total"] > 0 for d in diagnostics),
+        }
         report["models"][model] = model_result
 
     return report
