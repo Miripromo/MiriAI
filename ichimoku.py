@@ -261,7 +261,6 @@ def current_contract(symbol, series, market, momentum, cloud, spot,
 
     end = _timestamp(cloud.get("bar_end"))
     cloud_ready = (bool(cloud.get("ready")) and not cloud.get("error")
-                   and cloud.get("direction") in ("UP", "DOWN")
                    and end is not None and 0 <= now - end <= MAX_AGE)
     check("Completed Ichimoku candles", cloud_ready,
           cloud.get("error") or cloud.get("reason")
