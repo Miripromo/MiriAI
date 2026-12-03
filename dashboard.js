@@ -104,7 +104,9 @@ function render(){
  const bar=$('checks-bar');if(bar)bar.style.width=(checks.length?100*passed/checks.length:0)+'%';
  const criteria=$('criteria');if(criteria){criteria.replaceChildren();for(const c of checks){const item=document.createElement('span');item.textContent=(c.passed?'✓ ':'○ ')+c.label;item.title=c.detail||'';item.style.color=c.passed?'var(--green)':'var(--muted)';criteria.append(item)}}
  const feature=i.research_features||{};
- setText('inputs','EMA 5 '+money(feature.ema5)+' · EMA 13 '+money(feature.ema13)+' · RSI 7 '+(feature.rsi7??'—')+' · MACD '+(feature.macd_histogram_pct??'—')+'% · candles '+(i.bars??0));
+ const emaFast=feature.ema9??feature.ema5,emaSlow=feature.ema21??feature.ema13;
+ const rsi=feature.rsi14??feature.rsi7;
+ setText('inputs','EMA 9 '+money(emaFast)+' · EMA 21 '+money(emaSlow)+' · RSI 14 '+(rsi??'—')+' · candles '+(i.bars??0));
  setText('phone-status',!data.phone_alerts?.enabled?'ALERTS OFF':!data.phone_alerts?.configured?'TELEGRAM SETUP NEEDED':data.phone_alerts?.last?.status==='sent'?'TELEGRAM ACCEPTED LAST ALERT':'TELEGRAM CONNECTED');
  const body=$('calls');if(body){body.replaceChildren();const calls=[...(x.calls||[]),...(x.legacy_calls||[])].sort((a,b)=>Number(b.created||0)-Number(a.created||0)).slice(0,30);
  if(!calls.length){const tr=body.insertRow(),td=tr.insertCell();td.colSpan=5;td.className='empty-state';td.textContent='No saved research calls yet.'}
@@ -209,7 +211,7 @@ function renderResearch(){
  const cohorts=$('research-cohorts');
  if(cohorts){
   cohorts.replaceChildren();
-  const labels={momentum_alignment:'Momentum alignment',rsi7_zone:'RSI 7 zone',atr14_pct_regime:'ATR 14 volatility',ichimoku_strength:'Ichimoku confluence strength',momentum_strength:'Separate momentum score'};
+  const labels={momentum_alignment:'Momentum alignment',rsi7_zone:'RSI 7 legacy zone',rsi14_zone:'RSI 14 zone',atr14_pct_regime:'ATR 14 volatility',ichimoku_strength:'Legacy confluence strength',ichimoku_direction:'Ichimoku direction',momentum_strength:'Separate momentum score'};
   let validated=0;
   for(const [feature,buckets] of Object.entries(model.feature_splits||{})){
    const group=document.createElement('div');group.className='cohort-group';
@@ -234,17 +236,19 @@ function renderResearch(){
    for(const d of trades.slice(0,30)){
     const tr=tradeBody.insertRow();
     const targetGap=d.spot_minus_target==null?'—':(d.spot_minus_target>=0?'+':'')+money(d.spot_minus_target);
-    const ema=d.ema5==null||d.ema13==null?'—':(d.ema5>d.ema13?'BULLISH':d.ema5<d.ema13?'BEARISH':'FLAT');
+    const fast=d.ema9??d.ema5,slow=d.ema21??d.ema13;
+    const ema=fast==null||slow==null?'—':(fast>slow?'BULLISH':fast<slow?'BEARISH':'FLAT');
     const remaining=d.seconds_to_close_at_recording==null?'—':duration(d.seconds_to_close_at_recording);
     const settlement=d.status==='verified'?(d.correct?'WIN':'LOSS'):String(d.status||'UNKNOWN').toUpperCase();
     const checks=d.checks_total?d.checks_passed+'/'+d.checks_total:'—';
-    const values=[(d.symbol||'—')+' · '+(d.direction||'—'),targetGap,d.rsi7==null?'—':Number(d.rsi7).toFixed(1),ema,(d.momentum_direction||'—')+' · '+(d.momentum_score==null?'—':Number(d.momentum_score).toFixed(1)),remaining,checks,settlement];
+    const rsi=d.rsi14??d.rsi7;
+    const values=[(d.symbol||'—')+' · '+(d.direction||'—'),targetGap,rsi==null?'—':Number(rsi).toFixed(1),ema,(d.momentum_direction||'—')+' · '+(d.momentum_score==null?'—':Number(d.momentum_score).toFixed(1)),remaining,checks,settlement];
     values.forEach((v,index)=>{const td=tr.insertCell();td.textContent=v;if(index===7)td.style.color=d.status==='verified'?(d.correct?'var(--green)':'var(--red)'):'var(--muted)'});
     tr.title=(d.ticker||'')+' · '+stamp(d.created)+' · target '+(d.contract_target==null?'unknown':money(d.contract_target));
    }
   }
   const coverage=model.diagnostic_coverage||{};
-  setText('research-insight',ready?(validated?'At least one feature cohort has 30+ verified outcomes. Differences remain descriptive, not proof of a predictive edge. ':'Overall sample reached 30, but no individual feature cohort has 30 verified outcomes yet.'):'Collecting official Kalshi settlements. Keep comparisons exploratory until each relevant group has at least 30 verified outcomes.')+' Frozen diagnostics coverage: target '+(coverage.calls_with_target||0)+' · RSI '+(coverage.calls_with_rsi7||0)+' · EMA '+(coverage.calls_with_ema_alignment||0)+' · timing '+(coverage.calls_with_remaining_time||0)+' of '+overall.calls+' calls.';
+  setText('research-insight',ready?(validated?'At least one feature cohort has 30+ verified outcomes. Differences remain descriptive, not proof of a predictive edge. ':'Overall sample reached 30, but no individual feature cohort has 30 verified outcomes yet.'):'Collecting official Kalshi settlements. Keep comparisons exploratory until each relevant group has at least 30 verified outcomes.')+' Frozen diagnostics coverage: target '+(coverage.calls_with_target||0)+' · RSI '+((coverage.calls_with_rsi14||0)+(coverage.calls_with_rsi7||0))+' · EMA '+(coverage.calls_with_ema_alignment||0)+' · timing '+(coverage.calls_with_remaining_time||0)+' of '+overall.calls+' calls.';
  }
 }
 function chooseAsset(sym){if(!['BTC','ETH'].includes(sym))return;selected=sym;const url=new URL(location.href);url.searchParams.set('asset',sym);history.replaceState({},'',url);render()}
