@@ -73,9 +73,13 @@ def _diagnostic(row):
     remaining = max(0, int(close_ts - created)) if created is not None and close_ts is not None else None
     ema5 = _number(features.get("ema5"))
     ema13 = _number(features.get("ema13"))
+    ema9 = _number(features.get("ema9"))
+    ema21 = _number(features.get("ema21"))
+    trend_fast = ema9 if ema9 is not None else ema5
+    trend_slow = ema21 if ema21 is not None else ema13
     spread_pct = _number(features.get("ema_spread_pct"))
-    if spread_pct is None and ema5 is not None and ema13 not in (None, 0):
-        spread_pct = 100.0 * (ema5 / ema13 - 1.0)
+    if spread_pct is None and trend_fast is not None and trend_slow not in (None, 0):
+        spread_pct = 100.0 * (trend_fast / trend_slow - 1.0)
     alignment = ("agree" if mom_direction == direction else
                  "conflict" if mom_direction in ("UP", "DOWN") else "neutral_or_wait")
     return {
@@ -101,8 +105,11 @@ def _diagnostic(row):
         "momentum_alignment": alignment,
         "ichimoku_strength_pct": _number(ichimoku.get("strength")),
         "rsi7": _number(features.get("rsi7")),
+        "rsi14": _number(features.get("rsi14")),
         "ema5": ema5,
         "ema13": ema13,
+        "ema9": ema9,
+        "ema21": ema21,
         "ema_spread_pct": spread_pct,
         "macd_histogram_pct": _number(features.get("macd_histogram_pct")),
         "atr14_pct": _number(features.get("atr14_pct")),
@@ -142,8 +149,10 @@ def build_report(records):
         groups = {
             "momentum_alignment": {},
             "rsi7_zone": {},
+            "rsi14_zone": {},
             "atr14_pct_regime": {},
             "ichimoku_strength": {},
+            "ichimoku_direction": {},
             "momentum_strength": {},
         }
         for row in model_rows:
@@ -156,8 +165,10 @@ def build_report(records):
             alignment = ("agree" if mom_direction == direction else
                          "conflict" if mom_direction in ("UP", "DOWN") else
                          "neutral_or_wait")
-            rsi_zone = _bucket(features.get("rsi7"), [30, 45, 55, 70],
-                               ["oversold", "weak", "neutral", "strong", "overbought"])
+            rsi7_zone = _bucket(features.get("rsi7"), [30, 45, 55, 70],
+                                ["oversold", "weak", "neutral", "strong", "overbought"])
+            rsi14_zone = _bucket(features.get("rsi14"), [30, 45, 55, 70],
+                                 ["oversold", "weak", "neutral", "strong", "overbought"])
             atr_zone = _bucket(features.get("atr14_pct"), [0.03, 0.08],
                                ["low", "normal", "high"])
             # The model's own confluence strength is 0-100 in ichimoku.strength.
@@ -168,12 +179,17 @@ def build_report(records):
                                     ["very_low", "low", "medium", "high", "very_high"])
             for name, key in (
                 ("momentum_alignment", alignment),
-                ("rsi7_zone", rsi_zone),
                 ("atr14_pct_regime", atr_zone),
-                ("ichimoku_strength", ichimoku_zone),
+                ("ichimoku_direction", ichimoku.get("direction", "unknown")),
                 ("momentum_strength", momentum_zone),
             ):
                 groups[name].setdefault(key, []).append(row)
+            if features.get("rsi7") is not None or not features:
+                groups["rsi7_zone"].setdefault(rsi7_zone, []).append(row)
+            if features.get("rsi14") is not None:
+                groups["rsi14_zone"].setdefault(rsi14_zone, []).append(row)
+            if ichimoku.get("strength") is not None:
+                groups["ichimoku_strength"].setdefault(ichimoku_zone, []).append(row)
 
         for name, buckets in groups.items():
             model_result["feature_splits"][name] = {
@@ -186,7 +202,11 @@ def build_report(records):
         model_result["diagnostic_coverage"] = {
             "calls_with_target": sum(d["contract_target"] is not None for d in diagnostics),
             "calls_with_rsi7": sum(d["rsi7"] is not None for d in diagnostics),
-            "calls_with_ema_alignment": sum(d["ema5"] is not None and d["ema13"] is not None for d in diagnostics),
+            "calls_with_rsi14": sum(d["rsi14"] is not None for d in diagnostics),
+            "calls_with_ema_alignment": sum(
+                (d["ema9"] is not None and d["ema21"] is not None)
+                or (d["ema5"] is not None and d["ema13"] is not None)
+                for d in diagnostics),
             "calls_with_remaining_time": sum(d["seconds_to_close_at_recording"] is not None for d in diagnostics),
             "calls_with_recorded_checks": sum(d["checks_total"] > 0 for d in diagnostics),
         }
