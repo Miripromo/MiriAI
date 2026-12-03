@@ -113,7 +113,7 @@ function render(){
  const stats=(x.stats||[]).find(v=>v.model_version===data.model_version)||{verified:0,wins:0,total:0};
  const verified=Number(stats.verified||0),wins=Number(stats.wins||0),total=Number(stats.total||0);
  setText('wins',wins);setText('losses',Math.max(0,verified-wins));setText('pending',Math.max(0,total-verified));setText('accuracy',verified?(100*wins/verified).toFixed(1)+'%':'—');
- setText('scored',verified+' finalized outcomes · '+selected);setText('model-name',data.model_version||'MODEL');
+ setText('scored',verified+' finalized outcomes · '+selected+' only');setText('model-name',data.model_version||'MODEL');
  setText('connection','Collector started '+stamp(data.started)+' · polling every '+data.poll_seconds+'s · updated '+clock(data.now));
  chart(x);
  renderResearch();
@@ -202,7 +202,7 @@ function renderResearch(){
  const verified=Number(overall.verified||0),wins=Number(overall.wins||0),losses=Number(overall.losses||0),pending=Number(overall.pending_or_unresolved||0);
  const ready=verified>=30;
  setText('research-accuracy',ready?(overall.accuracy_pct??'—')+'%':'—');
- setText('research-sample',verified+' / 30 verified outcomes');
+ setText('research-sample',verified+' / 30 verified outcomes · BTC + ETH combined');
  setText('research-updated',(researchConnected?'UPDATED ':'STALE · LAST GOOD DATA · ')+clock(researchData.generated_at));
  setText('research-calls',overall.calls);setText('research-verified',verified);
  setText('research-pending',pending);setText('research-wins',wins);setText('research-losses',losses);setText('research-model',modelName||'MODEL');
