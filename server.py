@@ -79,7 +79,7 @@ def ichimoku_collector():
   time.sleep(60-time.time()%60+3)
 
 def evaluate(symbol,state,cloud,now):
- return ichimoku.current_contract(symbol,cloud.get('_candles',[]),state.get('market'),
+ return ichimoku.current_contract(symbol,SERIES[symbol],state.get('market'),
   state.get('momentum',{}),cloud,state.get('price'),state.get('price_updated'),now,
   state.get('error'),state.get('market_error'),FRESH)
 
