@@ -179,26 +179,38 @@ async function pollResearch(){
   if(!response.ok)throw new Error('HTTP '+response.status);
   const next=await response.json();
   if(!next.report||!next.report.models||typeof next.report.models!=='object')throw new Error('Unexpected research response');
-  if(Object.keys(next.report.models).length===0&&researchData&&Object.keys(researchData.report?.models||{}).length>0){
+  const currentModels=Object.keys(next.report.models);
+  const previousModels=Object.keys(researchData?.report?.models||{});
+  if(currentModels.length===0&&previousModels.length>0){
    researchConnected=false;
    setText('research-updated','STALE · REPORT EMPTY');
-   setText('research-insight','The research endpoint returned no model summaries. Showing the last successful verified-settlement report; live monitoring and signals are unaffected. Check collector DB access, report generation, and deployment configuration.');
+   setText('research-insight','The latest response contains no model summaries. Showing the last successful report; live monitoring and signals are unaffected. Check collector DB access and report generation.');
    return;
   }
   researchData=next;researchConnected=true;renderResearch();
  }catch(error){
   researchConnected=false;
-  setText('research-updated','RESEARCH FEED UNAVAILABLE');
-  setText('research-insight','Settlement diagnostics could not refresh. This does not affect the live monitor or signal engine.');
+  if(researchData){
+   setText('research-updated','STALE · LAST GOOD DATA');
+   setText('research-insight','The latest refresh failed. Showing the last successful report; live monitoring and signals are unaffected.');
+  }else{
+   setText('research-updated','RESEARCH FEED UNAVAILABLE');
+   setText('research-insight','Settlement diagnostics could not refresh. This does not affect the live monitor or signal engine.');
+  }
  }
 }
 function renderResearch(){
  const modelName=data?.model_version;
  const model=researchData?.report?.models?.[modelName];
  const overall=model?.overall;
- if(!researchData||!overall){
-  setText('research-accuracy','—');setText('research-sample','Waiting for verified settlement data');
-  setText('research-updated',!researchConnected?'UNAVAILABLE':researchData?'NO DATA FOR MODEL':'CONNECTING');
+ if(!researchData)return;
+ if(!overall){
+  setText('research-accuracy','—');setText('research-sample','No verified report available for current model');
+  setText('research-updated',(researchConnected?'NO DATA FOR CURRENT MODEL':'STALE · LAST GOOD DATA')+' · '+clock(researchData.generated_at));
+  setText('research-calls','—');setText('research-verified','—');setText('research-pending','—');setText('research-wins','—');setText('research-losses','—');
+  const cohorts=$('research-cohorts');if(cohorts)cohorts.replaceChildren();
+  const trades=$('research-trades');if(trades){trades.replaceChildren();const tr=trades.insertRow(),td=tr.insertCell();td.colSpan=8;td.className='empty-state';td.textContent='No current-model frozen diagnostics in this report.'}
+  setText('research-insight','The report has no summary for '+(modelName||'the current model')+'. Other model records are not a substitute for this model’s official outcomes.');
   return;
  }
  const renderKey=String(modelName)+'|'+String(researchData.generated_at);
