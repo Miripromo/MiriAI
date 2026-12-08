@@ -202,9 +202,10 @@ function renderResearch(){
  }
  researchRenderKey=renderKey;
  const verified=Number(overall.verified||0),wins=Number(overall.wins||0),losses=Number(overall.losses||0),pending=Number(overall.pending_or_unresolved||0);
- const ready=verified>=30;
+ const minimum=Number(researchData.report.minimum_verified_for_interpretation??30);
+ const ready=verified>=minimum;
  setText('research-accuracy',ready?(overall.accuracy_pct??'—')+'%':'—');
- setText('research-sample',verified+' / 30 verified outcomes · BTC + ETH combined');
+ setText('research-sample',`${verified} verified · ${minimum} minimum for interpretation · BTC + ETH combined`);
  setText('research-updated',(researchConnected?'UPDATED ':'STALE · LAST GOOD DATA · ')+clock(researchData.generated_at));
  setText('research-calls',overall.calls);setText('research-verified',verified);
  setText('research-pending',pending);setText('research-wins',wins);setText('research-losses',losses);setText('research-model',modelName||'MODEL');
@@ -217,12 +218,12 @@ function renderResearch(){
    const group=document.createElement('div');group.className='cohort-group';
    const heading=document.createElement('div');heading.className='cohort-heading';heading.textContent=labels[feature]||feature;group.append(heading);
    for(const [bucket,summary] of Object.entries(buckets||{})){
-    const n=Number(summary.verified||0),mature=n>=30;
+    const n=Number(summary.verified||0),mature=n>=minimum;
     if(mature)validated++;
     const row=document.createElement('div');row.className='cohort-row';
     const name=document.createElement('span');name.textContent=bucket.replaceAll('_',' ');
     const detail=document.createElement('span');
-    detail.textContent=n+' verified · '+(mature&&summary.accuracy_pct!=null?summary.accuracy_pct+'%':'below 30');
+    detail.textContent=n+' verified · '+(mature&&summary.accuracy_pct!=null?summary.accuracy_pct+'%':`below ${minimum}`);
     detail.className=mature?'cohort-mature':'cohort-small';
     row.append(name,detail);group.append(row);
    }
@@ -248,7 +249,7 @@ function renderResearch(){
    }
   }
   const coverage=model.diagnostic_coverage||{};
-  setText('research-insight',ready?(validated?'At least one feature cohort has 30+ verified outcomes. Differences remain descriptive, not proof of a predictive edge. ':'Overall sample reached 30, but no individual feature cohort has 30 verified outcomes yet.'):'Collecting official Kalshi settlements. Keep comparisons exploratory until each relevant group has at least 30 verified outcomes.')+' Frozen diagnostics coverage: target '+(coverage.calls_with_target||0)+' · RSI '+((coverage.calls_with_rsi14||0)+(coverage.calls_with_rsi7||0))+' · EMA '+(coverage.calls_with_ema_alignment||0)+' · timing '+(coverage.calls_with_remaining_time||0)+' of '+overall.calls+' calls.';
+  setText('research-insight',ready?(validated?'At least one feature cohort has '+minimum+'+ verified outcomes. Differences remain descriptive, not proof of a predictive edge. ':'Overall sample reached '+minimum+', but no individual feature cohort has '+minimum+' verified outcomes yet.'):'Collecting official Kalshi settlements. Keep comparisons exploratory until each relevant group has at least '+minimum+' verified outcomes.')+' Frozen diagnostics coverage: target '+(coverage.calls_with_target||0)+' · RSI '+((coverage.calls_with_rsi14||0)+(coverage.calls_with_rsi7||0))+' · EMA '+(coverage.calls_with_ema_alignment||0)+' · timing '+(coverage.calls_with_remaining_time||0)+' of '+overall.calls+' calls.';
  }
 }
 function chooseAsset(sym){if(!['BTC','ETH'].includes(sym))return;selected=sym;const url=new URL(location.href);url.searchParams.set('asset',sym);history.replaceState({},'',url);render()}
