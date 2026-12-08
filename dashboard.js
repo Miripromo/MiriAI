@@ -178,7 +178,13 @@ async function pollResearch(){
   const response=await fetch('/api/research',{cache:'no-store',signal:AbortSignal.timeout(15000)});
   if(!response.ok)throw new Error('HTTP '+response.status);
   const next=await response.json();
-  if(!next.report||!next.report.models)throw new Error('Unexpected research response');
+  if(!next.report||!next.report.models||typeof next.report.models!=='object')throw new Error('Unexpected research response');
+  if(Object.keys(next.report.models).length===0&&researchData&&Object.keys(researchData.report?.models||{}).length>0){
+   researchConnected=false;
+   setText('research-updated','STALE · REPORT EMPTY');
+   setText('research-insight','The research endpoint returned no model summaries. Showing the last successful verified-settlement report; live monitoring and signals are unaffected. Check collector DB access, report generation, and deployment configuration.');
+   return;
+  }
   researchData=next;researchConnected=true;renderResearch();
  }catch(error){
   researchConnected=false;
