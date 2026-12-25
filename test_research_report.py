@@ -90,6 +90,24 @@ class ResearchReportTests(unittest.TestCase):
         self.assertIn("unknown", model["feature_splits"]["rsi7_zone"])
         self.assertIsNone(model["trade_diagnostics"][0]["contract_target"])
 
+    def test_wrong_nested_evidence_types_are_ignored_without_losing_settlements(self):
+        row = call()
+        row["evidence"] = json.dumps({
+            "market": ["not", "a", "mapping"],
+            "momentum": "not a mapping",
+            "ichimoku": {"research_features": [1, 2, 3]},
+            "checks": {"passed": True},
+        })
+        report = research_report.build_report([row])
+        model = report["models"]["miri-v3"]
+        self.assertEqual(model["overall"]["verified"], 1)
+        diagnostic = model["trade_diagnostics"][0]
+        self.assertIsNone(diagnostic["contract_target"])
+        self.assertIsNone(diagnostic["momentum_direction"])
+        self.assertEqual(diagnostic["checks_total"], 0)
+        self.assertEqual(model["diagnostic_coverage"]["calls_with_recorded_checks"], 0)
+        self.assertIn("unknown", model["feature_splits"]["rsi7_zone"])
+
 
 if __name__ == "__main__":
     unittest.main()
