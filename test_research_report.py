@@ -142,11 +142,12 @@ class ResearchReportTests(unittest.TestCase):
         provisional = settlement(call(), provisional=True)
         report = research_report.build_report([missing, mismatch, provisional])
         chronology = report["models"]["miri-v3"]["settlement_chronology"]
-        status_by_symbol = {row["symbol"]: row["official_evidence_status"] for row in chronology}
-        self.assertEqual(status_by_symbol["BTC"], "provisional")
-        self.assertEqual(status_by_symbol["ETH"], "ticker_mismatch")
-        missing_statuses = [row["official_evidence_status"] for row in chronology]
-        self.assertIn("missing_or_malformed", missing_statuses)
+        btc_statuses = [row["official_evidence_status"] for row in chronology
+                        if row["symbol"] == "BTC"]
+        eth_statuses = [row["official_evidence_status"] for row in chronology
+                        if row["symbol"] == "ETH"]
+        self.assertCountEqual(btc_statuses, ["provisional", "missing_or_malformed"])
+        self.assertEqual(eth_statuses, ["ticker_mismatch"])
         self.assertFalse(any(row["official_evidence_verified"] for row in chronology))
         self.assertEqual(len(chronology), 3)
 
