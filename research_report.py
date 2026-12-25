@@ -48,9 +48,23 @@ def _bucket(value, edges, labels):
 def _evidence(row):
     try:
         value = json.loads(row.get("evidence") or "{}")
-        return value if isinstance(value, dict) else {}
     except (TypeError, ValueError):
         return {}
+    if not isinstance(value, dict):
+        return {}
+
+    # Evidence is persisted JSON, but legacy or damaged rows may contain the
+    # wrong JSON type at nested keys. Normalize shapes so reporting remains
+    # available without changing settlement totals or frozen evidence.
+    for key in ("market", "momentum", "ichimoku"):
+        if not isinstance(value.get(key), dict):
+            value[key] = {}
+    ichimoku = value["ichimoku"]
+    if not isinstance(ichimoku.get("research_features"), dict):
+        ichimoku["research_features"] = {}
+    if not isinstance(value.get("checks"), list):
+        value["checks"] = []
+    return value
 
 
 def _diagnostic(row):
