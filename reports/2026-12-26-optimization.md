@@ -1,25 +1,25 @@
 # Miri AI Optimization Record — 2026-12-26
 
 ## Live endpoints checked
-- `GET https://miri-ai.onrender.com/api/research` returned HTTP 200, but `report.models` was empty on repeated checks. Current official-settlement accuracy cannot be calculated for the active model or BTC/ETH.
-- `GET https://miri-ai.onrender.com/api/state` returned HTTP 200. At the final read, active contracts were shown for BTC and ETH, but each had `current_call: null`, empty `calls`, empty `legacy_calls`, and empty `stats`. Signals were `WAIT`; model evidence did not create a verified outcome.
-- The state feed cites Kalshi public API for contract metadata and explicitly says official settlement is CF Benchmarks RTI based; Coinbase spot/candles are proxy/technical context only. No settlement has been verified from the current snapshot.
-- Production `/health`, logs and Render database were not accessed. Production persisted call/settlement records cannot be inspected via public endpoint, so historical accuracy/settlement evidence needs Render DB/log access or a populated read-only report endpoint.
+- `GET https://miri-ai.onrender.com/health` returned HTTP 200, `ok: true`, and a reported uptime of 72 seconds on this run. This confirms endpoint health only; it does not establish that this Render service is mapped to this repository/main commit.
+- `GET https://miri-ai.onrender.com/api/research` returned HTTP 200 and one record for `miri-current-confluence-v1`: one BTC call, pending; zero verified. ETH had zero calls. Accuracy is undefined for BTC, ETH, and overall.
+- `GET https://miri-ai.onrender.com/api/state` returned HTTP 200. BTC had one current pending UP call for `KXBTC15M-26DEC251630-30`, not settled. ETH had no saved call and displayed WAIT. No verified outcome in the snapshot.
+- Kalshi contract metadata/rules state that official result uses CF Benchmarks RTI. Coinbase spot/candles in the snapshot are proxy/technical context, not official settlement evidence. Live values, a UP state, or a WAIT state are not settlement accuracy.
+- The historical call / settlement sample is too small (one pending BTC record, zero verified) for any accuracy claim or tuning.
+- Render logs and database were not accessed. Public endpoints do not explain the prior empty report or provide a useful settled history sample.
 
-## Code and CI
-- Inspected GitHub `Miripromo/MiriAI` main at prior commit `df744d8867d001e7925179795295ee5c93cfe933` and tests workflow. CI runs Python unittest discovery and `node test_ledger.cjs`.
-- Added branch `fix/research-nested-evidence-guards-20261226` and PR #30: https://github.com/Miripromo/MiriAI/pull/30
-- Reporting-only change: normalize malformed nested evidence object types and non-list checks before report feature analysis; add a regression test. It does not modify signals, settlements, stored rows, database operations, deployment configuration, or production data.
-- GitHub Actions: both observed `tests` checks completed successfully (run 51847848090, 51847885648).
-- PR #30 merged by repository owner on 2026-12-25 21:07:13Z. New main commit: `f0ad965d257eea4f2ae4266c82c3453886f698f9`.
-- Deployment was not triggered. Render config in main says `autoDeploy: false`; deployment mapping/identity and release safety were not verified. Do not deploy based on this record.
+## Code, CI, and deployment
+- Current GitHub main before this run: `f27de204b89824a9805fc78196b64e64f769c372`.
+- Added PR #32: https://github.com/Miripromo/MiriAI/pull/32, isolated branch `research/official-settlement-chronology-2026-12-26`.
+- Reporting-only change adds chronology of DB-verified calls using saved `settlement_evidence`, sorted by official `settlement_ts` with fallback ordering for flagged records. It verifies matching ticker, finalized/settled status, non-provisional flag, and result parity; unverified/missing/malformed evidence is flagged and never asserted official. BTC/ETH counts of evidence-verified records are included. No live lookup, signal logic, DB writes/schema changes, production data changes, or trading.
+- PR CI run `51850171766` initially failed due to test fixture ticker/order assertions; corrected the tests. CI run `51850171766` final check passed at 2026-12-25 21:25:00Z. Main’s merged commit is `3ba66e527f5fd59a8da17c17f1410377056fceca` (PR merge confirmed 21:25:21Z).
+- No deployment was triggered. `render.yaml` declares `autoDeploy: false`; deployed service identity/repository mapping and release/rollback readiness remain unverified.
 
-## Verified outcomes
-- Current-run verified BTC: not available / unknown (no current report rows).
-- Current-run verified ETH: not available / unknown (no current report rows).
-- Current-run overall: not available / unknown (no current report rows).
-- Do not interpret live quotes, spot/candle indicators, open contracts, or `WAIT` states as settled forecast outcomes.
+## Verified outcomes at final live API check
+- BTC: 1 call, 0 officially verified, 1 pending; accuracy not available.
+- ETH: 0 calls, 0 officially verified; accuracy not available.
+- Overall: 1 call, 0 officially verified; accuracy not available.
 
 ## Blocker / next safe step
-- Need authorized read-only access to Render database/logs, or an already-public endpoint that exposes a privacy-safe historical settled-call audit, to determine whether an empty report means no saved outcomes, a different active DB volume, failed persistence, or settlement backlog. Until then, no accuracy claim or model tuning is warranted.
-- Continue read-only source review and isolated, tested reporting/UI improvements. Keep deployment disabled until service-to-repository mapping and release/rollback checks are verified.
+- Need authorized read-only Render database/log access, or populated privacy-safe historical output, to diagnose persistence/history and evaluate chronological finalized outcomes. Do not tune based on this sample.
+- Continue reviewable test-backed, reporting-only changes. Do not deploy until deployment identity and release safety are verified.
