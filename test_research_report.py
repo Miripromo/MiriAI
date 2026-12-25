@@ -27,8 +27,20 @@ def call(symbol="BTC", direction="UP", result="UP", status="verified",
         "ticker": "KXBTC15M-TEST", "symbol": symbol, "direction": direction,
         "result": result, "status": status, "model_version": model,
         "score": score, "created": 1000, "close_ts": 1900,
-        "reference_price": 101.0, "evidence": json.dumps(evidence),
+        "verified_at": 2000, "reference_price": 101.0,
+        "evidence": json.dumps(evidence),
     }
+
+
+def settlement(row, *, result="yes", settlement_ts=1950, status="finalized",
+               ticker=None, provisional=False):
+    row["settlement_evidence"] = json.dumps({
+        "ticker": ticker if ticker is not None else row["ticker"],
+        "status": status, "result": result,
+        "is_provisional": provisional, "settlement_ts": settlement_ts,
+        "settlement_value_dollars": "101.00",
+    })
+    return row
 
 
 class ResearchReportTests(unittest.TestCase):
@@ -107,6 +119,48 @@ class ResearchReportTests(unittest.TestCase):
         self.assertEqual(diagnostic["checks_total"], 0)
         self.assertEqual(model["diagnostic_coverage"]["calls_with_recorded_checks"], 0)
         self.assertIn("unknown", model["feature_splits"]["rsi7_zone"])
+
+    def test_settlement_chronology_uses_official_time_and_excludes_unverified_rows(self):
+        older = settlement(call(), settlement_ts=1800)
+        newer = settlement(call(symbol="ETH", direction="DOWN", result="DOWN"),
+                           result="no", settlement_ts=1900)
+        pending = call(status="pending", result=None)
+        report = research_report.build_report([newer, pending, older])
+        model = report["models"]["miri-v3"]
+        chronology = model["settlement_chronology"]
+        self.assertEqual([row["ticker"] for row in chronology],
+                         ["KXBTC15M-TEST", "KXBTC15M-TEST"])
+        self.assertEqual([row["settlement_ts"] for row in chronology], [1800, 1800])
+        self.assertTrue(all(row["official_evidence_verified"] for row in chronology))
+        self.assertEqual(model["overall"]["verified"], 2)
+        self.assertEqual(model["symbols"]["BTC"]["official_evidence_verified"], 2)
+
+    def test_missing_or_inconsistent_official_settlement_evidence_is_flagged(self):
+        missing = call()
+        mismatch = settlement(call(symbol="ETH"), result="no", ticker="OTHER")
+        provisional = settlement(call(), provisional=True)
+        report = research_report.build_report([missing, mismatch, provisional])
+        chronology = report["models"]["miri-v3"]["settlement_chronology"]
+        status_by_symbol = {row["symbol"]: row["official_evidence_status"] for row in chronology}
+        self.assertEqual(status_by_symbol["BTC"], "provisional")
+        self.assertEqual(status_by_symbol["ETH"], "ticker_mismatch")
+        missing_statuses = [row["official_evidence_status"] for row in chronology]
+        self.assertIn("missing_or_malformed", missing_statuses)
+        self.assertFalse(any(row["official_evidence_verified"] for row in chronology))
+        self.assertEqual(len(chronology), 3)
+
+    def test_settlement_audit_checks_final_status_result_ticker_and_provisional_flag(self):
+        rows = [
+            settlement(call(), status="open"),
+            settlement(call(), result="no"),
+            settlement(call(), ticker="WRONG"),
+            settlement(call(), provisional=True),
+        ]
+        report = research_report.build_report(rows)
+        chronology = report["models"]["miri-v3"]["settlement_chronology"]
+        self.assertEqual({row["official_evidence_status"] for row in chronology},
+                         {"not_finalized", "result_mismatch", "ticker_mismatch", "provisional"})
+        self.assertFalse(any(row["official_evidence_verified"] for row in chronology))
 
 
 if __name__ == "__main__":
