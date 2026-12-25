@@ -54,8 +54,7 @@ def _evidence(row):
         return {}
 
     # Evidence is persisted JSON, but legacy or damaged rows may contain the
-    # wrong JSON type at nested keys. Normalize shapes so reporting remains
-    # available without changing settlement totals or frozen evidence.
+    # wrong JSON type at nested keys. Normalize shapes for report availability.
     for key in ("market", "momentum", "ichimoku"):
         if not isinstance(value.get(key), dict):
             value[key] = {}
@@ -65,6 +64,64 @@ def _evidence(row):
     if not isinstance(value.get("checks"), list):
         value["checks"] = []
     return value
+
+
+def _settlement_evidence(row):
+    """Audit saved Kalshi settlement evidence without making network requests."""
+    try:
+        evidence = json.loads(row.get("settlement_evidence") or "")
+    except (TypeError, ValueError):
+        return {}, "missing_or_malformed"
+    if not isinstance(evidence, dict):
+        return {}, "missing_or_malformed"
+    if evidence.get("ticker") != row.get("ticker"):
+        return evidence, "ticker_mismatch"
+    if evidence.get("is_provisional"):
+        return evidence, "provisional"
+    if evidence.get("status") not in ("finalized", "settled"):
+        return evidence, "not_finalized"
+    expected = {"yes": "UP", "no": "DOWN"}.get(str(evidence.get("result") or "").lower())
+    if expected is None or expected != row.get("result"):
+        return evidence, "result_mismatch"
+    return evidence, "verified_official"
+
+
+def _settlement_chronology(rows):
+    """Return verified call outcomes in official settlement time order.
+
+    Rows with a `verified` database status are retained for reconciliation, but
+    marked official only when their frozen Kalshi evidence matches ticker,
+    final status, non-provisional flag, and result. Missing evidence is never
+    silently treated as official.
+    """
+    chronology = []
+    for row in rows:
+        if row.get("status") != "verified" or row.get("result") not in ("UP", "DOWN"):
+            continue
+        evidence, audit_status = _settlement_evidence(row)
+        settlement_ts = _number(evidence.get("settlement_ts"))
+        verified_at = _number(row.get("verified_at"))
+        chronology.append({
+            "ticker": row.get("ticker"),
+            "symbol": row.get("symbol"),
+            "model_version": row.get("model_version"),
+            "created": row.get("created"),
+            "close_ts": row.get("close_ts"),
+            "verified_at": row.get("verified_at"),
+            "settlement_ts": int(settlement_ts) if settlement_ts is not None else None,
+            "direction": row.get("direction"),
+            "result": row.get("result"),
+            "correct": row.get("direction") == row.get("result"),
+            "official_evidence_status": audit_status,
+            "official_evidence_verified": audit_status == "verified_official",
+        })
+    chronology.sort(key=lambda item: (
+        _number(item.get("settlement_ts")) or _number(item.get("verified_at")) or 0,
+        _number(item.get("close_ts")) or 0,
+        _number(item.get("created")) or 0,
+        str(item.get("ticker") or ""),
+    ))
+    return chronology
 
 
 def _diagnostic(row):
@@ -134,7 +191,7 @@ def _diagnostic(row):
 
 
 def build_report(records):
-    """Build per-model, per-symbol, frozen-feature and per-call diagnostics."""
+    """Build per-model, per-symbol, frozen-feature, and settlement diagnostics."""
     rows = []
     for source in records:
         row = dict(source)
@@ -147,6 +204,7 @@ def build_report(records):
         "not_a_probability_or_backtest": True,
         "accuracy_denominator": "verified official Kalshi settlements only",
         "diagnostics_source": "frozen evidence captured when each call was recorded",
+        "settlement_chronology_source": "saved Kalshi settlement_evidence; no live lookup",
         "minimum_verified_for_interpretation": 30,
         "models": {},
     }
@@ -155,10 +213,14 @@ def build_report(records):
         model_rows = [r for r in rows
                       if str(r.get("model_version") or "unknown") == model]
         model_result = {"overall": _summary(model_rows), "symbols": {},
-                        "feature_splits": {}, "trade_diagnostics": []}
+                        "feature_splits": {}, "trade_diagnostics": [],
+                        "settlement_chronology": _settlement_chronology(model_rows)}
         for symbol in ("BTC", "ETH"):
-            model_result["symbols"][symbol] = _summary(
-                [r for r in model_rows if r.get("symbol") == symbol])
+            symbol_rows = [r for r in model_rows if r.get("symbol") == symbol]
+            model_result["symbols"][symbol] = _summary(symbol_rows)
+            model_result["symbols"][symbol]["official_evidence_verified"] = sum(
+                item["official_evidence_verified"]
+                for item in model_result["settlement_chronology"] if item["symbol"] == symbol)
 
         groups = {
             "momentum_alignment": {},
@@ -185,8 +247,7 @@ def build_report(records):
                                  ["oversold", "weak", "neutral", "strong", "overbought"])
             atr_zone = _bucket(features.get("atr14_pct"), [0.03, 0.08],
                                ["low", "normal", "high"])
-            # The model's own confluence strength is 0-100 in ichimoku.strength.
-            # contract_calls.score is the separate momentum indicator score.
+            # Model confluence strength and momentum score are separate metrics.
             ichimoku_zone = _bucket(ichimoku.get("strength"), [20, 40, 60, 80],
                                     ["very_low", "low", "medium", "high", "very_high"])
             momentum_zone = _bucket(row.get("score"), [20, 40, 60, 80],
