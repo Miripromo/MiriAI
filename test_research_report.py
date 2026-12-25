@@ -24,7 +24,7 @@ def call(symbol="BTC", direction="UP", result="UP", status="verified",
                    {"label": "quote", "passed": False}],
     }
     return {
-        "ticker": "KXBTC15M-TEST", "symbol": symbol, "direction": direction,
+        "ticker": f"KX{symbol}15M-TEST", "symbol": symbol, "direction": direction,
         "result": result, "status": status, "model_version": model,
         "score": score, "created": 1000, "close_ts": 1900,
         "verified_at": 2000, "reference_price": 101.0,
@@ -129,11 +129,12 @@ class ResearchReportTests(unittest.TestCase):
         model = report["models"]["miri-v3"]
         chronology = model["settlement_chronology"]
         self.assertEqual([row["ticker"] for row in chronology],
-                         ["KXBTC15M-TEST", "KXBTC15M-TEST"])
-        self.assertEqual([row["settlement_ts"] for row in chronology], [1800, 1800])
+                         ["KXBTC15M-TEST", "KXETH15M-TEST"])
+        self.assertEqual([row["settlement_ts"] for row in chronology], [1800, 1900])
         self.assertTrue(all(row["official_evidence_verified"] for row in chronology))
         self.assertEqual(model["overall"]["verified"], 2)
-        self.assertEqual(model["symbols"]["BTC"]["official_evidence_verified"], 2)
+        self.assertEqual(model["symbols"]["BTC"]["official_evidence_verified"], 1)
+        self.assertEqual(model["symbols"]["ETH"]["official_evidence_verified"], 1)
 
     def test_missing_or_inconsistent_official_settlement_evidence_is_flagged(self):
         missing = call()
